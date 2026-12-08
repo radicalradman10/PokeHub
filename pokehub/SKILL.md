@@ -57,29 +57,54 @@ that much, so a $2 card's signal does not bury a $1,000 one.
 
 ## What the page shows
 
-- **Needs you**: worth-buying drops in the release window, sell signals, items
-  past `max_hold_days`, store pages open above your max price, stale and
-  unpriced prices. Each links to its section.
-- **Overview**: binder value and gain, budget left this month, stock pages
-  open, sell signals; the binder's value over time (what you hold today, at
-  each day's prices); value by set; your 12 most valuable items with their
-  TCGdex pictures; the biggest moves over 7 days (items at $5 or more).
-- **Collection**: every row, with search, filters (cards, graded, sealed, pack
-  pulls, stale, unpriced, sold), sorting and a price sparkline.
-- **Stock, Drops, Sell signals, Budget**: the same tables the skills print,
-  with the rule behind each one written next to it.
+One tab at a time: Overview, Collection, Stock, Drops, Sell signals, Budget
+and How it works. The address ends in the tab's name (`#collection`), so a
+bookmark opens that tab; printing prints every tab.
+
+- **Needs you** (top of Overview): what to act on, each with a link to it:
+  a store page open at or under your max price, worth-buying drops in the
+  release window, sell signals, items past `max_hold_days`, stale prices.
+  With none of those it says "Nothing needs you right now." Under it, what is
+  only worth knowing: pages open above your max price, unpriced items.
+- **Overview**: binder value, with the gain on what you bought and the value
+  of pack pulls on its own line; budget left this month; store pages at your
+  max price; sell signals ("—" with the day they can start while there are
+  too few daily prices). From the second day of prices: the binder's value
+  over time (what you hold today, at each day's prices) and the biggest moves
+  since about a week ago (items at $5 or more). Value by set, and your 12
+  most valuable items with their TCGdex pictures.
+- **Collection**: 50 rows, then "Show all"; search, filters (cards, graded,
+  sealed, bought, pack pulls, stale, unpriced, sold), sorting and a price
+  sparkline.
+- **Stock, Drops, Sell signals, Budget**: the same tables the skills print.
+  The rule behind each one is behind its "i" button, so the tables stay short.
 
 The page is one file with no scripts from the web. It loads card pictures
 from TCGdex when it is opened, and works offline without them. Light and dark
 follow your system.
+
+It fits the screen it is on, from a 320-point iPhone to a 6K display: one
+column on phones, two on tablets, four tiles and six pictures on a desktop,
+wider on big screens. On narrow screens a table's smaller columns fold into a
+second line under the name, so nothing scrolls sideways. Touch screens get
+44-point tap targets, and the page keeps clear of the iPhone's notch and home
+bar. The layout was checked at iPhone, iPad and Mac screen sizes in a
+Chromium browser, not yet in Safari on a real device.
 
 ## The rules
 
 - **Same numbers as the skills.** The binder is valued with card-collect's own
   rule (newest price, source order, grades). If the page's totals differ from
   `binder.py value` by more than a cent, `build` stops and writes nothing.
+- **Gain is on what you bought.** A row with no cost (a pack pull) counts in
+  the value but not in the gain on the binder tile, so a $300 pull does not
+  read as $300 of profit. `binder.py value` counts a pull's whole price as
+  gain, so its gain is higher; the value is the same.
 - **Same sell rule.** Sell signals come from card-resale's `check_holdings`,
-  the trailing rule `resale.py weekly` reports.
+  the trailing rule `resale.py weekly` reports. When a fall of `trail_pct`
+  from today's high would land under your floor, the page says the price it
+  has to reach first ("once it tops $395.65"), not a sell price under the
+  floor.
 - **Worth buying** means card-scout's `worth_it` and a release between today and
   `scout.horizon_days`, the same window `resale.py weekly` uses.
 - **Read only.** It never fetches, never changes a card file and never runs

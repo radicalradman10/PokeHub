@@ -138,8 +138,19 @@ def binder_section(binder, data_dir, today, pics):
     for x in rows:
         if x["stale_days"]:
             stale_by_source[x["source"]] = stale_by_source.get(x["source"], 0) + 1
+    # A pack pull has no cost of its own (the pack's price is not split over its cards), so its whole value
+    # would count as gain. The page shows the gain on what was bought, and the pulls' value on its own.
+    bought = [x for x in rows if x["cost_each"]]
+    pulls = [x for x in rows if not x["cost_each"]]
+    b_cost = round(sum(x["cost"] for x in bought), 2)
+    b_val = round(sum(x["value"] for x in bought), 2)
     totals = {"rows": len(rows), "units": sum(x["qty"] for x in rows), "cost": cost_p, "value": val,
               "gain": round(val - cost_p, 2), "gain_pct": round((val - cost_p) / cost_p * 100, 2) if cost_p else None,
+              "bought_rows": len(bought), "bought_cost": b_cost, "bought_value": b_val,
+              "bought_gain": round(b_val - b_cost, 2),
+              "bought_gain_pct": round((b_val - b_cost) / b_cost * 100, 2) if b_cost else None,
+              "pulls_rows": len(pulls), "pulls_units": sum(x["qty"] for x in pulls),
+              "pulls_value": round(sum(x["value"] for x in pulls), 2),
               "unpriced_rows": len(unpriced), "unpriced_cost": round(sum(x["cost"] for x in unpriced), 2),
               "stale_rows": sum(stale_by_source.values()), "stale_by_source": stale_by_source,
               "sold_rows": len(sold), "realized": round(sum(realized), 2),
@@ -194,7 +205,7 @@ def resale_section(resale, data_dir, today, cfg, pics, floor):
     items = []
     for res in resale.check_holdings(collection, prices, s, today):
         item = dict((k, res.get(k)) for k in ("item_id", "name", "qty", "action", "last", "last_date", "high",
-                                              "high_date", "trigger", "floor", "gain_pct", "fall_pct", "points",
+                                              "high_date", "trigger", "min_high", "floor", "gain_pct", "fall_pct", "points",
                                               "min_points", "over_max_hold", "held_days", "source", "grade",
                                               "reasons", "warnings", "cost"))
         item["img"] = pics.get(res["item_id"], "")

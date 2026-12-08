@@ -66,6 +66,35 @@ class Build(Fixture):
         self.assertEqual((t["value"], t["gain"]), (1675.9, 432.92))
         self.assertEqual([f for f in os.listdir(self.tmp) if f.endswith(".tmp")], [])
 
+    def test_pack_pulls_count_as_value_not_gain(self):
+        with open(os.path.join(self.d, "collection.csv"), "a", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerow(["sv08.5-018", "Slowpoke", "card", "Prismatic Evolutions", "holofoil", "2", "",
+                                     "", "", "", "held", "", "", "pulled from a pack"])
+        with open(os.path.join(self.d, "prices.csv"), "a", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerow(["2026-12-02", "sv08.5-018", "Slowpoke", "card", "holofoil", "tcgplayer-market", "7.47", ""])
+        _, data = dash.build(self.d, today=TODAY)
+        t = data["binder"]["totals"]
+        # the binder's own totals still count the pull at $0 cost ...
+        self.assertEqual((t["value"], t["gain"]), (1690.84, 447.86))
+        # ... but the page's gain is on what was bought, and the pull's value stands on its own
+        self.assertEqual((t["bought_rows"], t["bought_cost"], t["bought_value"], t["bought_gain"], t["bought_gain_pct"]),
+                         (4, 1242.98, 1675.9, 432.92, 34.83))
+        self.assertEqual((t["pulls_rows"], t["pulls_units"], t["pulls_value"]), (1, 2, 14.94))
+        self.assertEqual(round(t["bought_value"] + t["pulls_value"], 2), t["value"])
+
+    def test_no_pulls_means_the_bought_gain_is_the_whole_gain(self):
+        _, data = dash.build(self.d, today=TODAY)
+        t = data["binder"]["totals"]
+        self.assertEqual((t["pulls_rows"], t["pulls_value"]), (0, 0))
+        self.assertEqual((t["bought_gain"], t["bought_value"]), (t["gain"], t["value"]))
+
+    def test_a_trigger_under_the_floor_carries_the_high_it_needs(self):
+        _, data = dash.build(self.d, today=TODAY)
+        ray = [i for i in data["resale"]["items"] if i["item_id"] == "me06-138"][0]
+        # cost $280, floor +30% = $364; an 8% fall from $302.85 lands under it, so the high must reach $395.65
+        self.assertLess(ray["trigger"], ray["floor"])
+        self.assertEqual((ray["floor"], ray["min_high"]), (364.0, 395.65))
+
     def test_value_history_is_one_point_per_price_day(self):
         _, data = dash.build(self.d, today=TODAY)
         with open(os.path.join(self.d, "prices.csv"), encoding="utf-8") as fh:
@@ -188,6 +217,18 @@ class Cli(Fixture):
     def test_the_template_holds_one_data_marker(self):
         with open(os.path.join(dash.HERE, "template.html"), encoding="utf-8") as fh:
             self.assertEqual(fh.read().count("/*__DATA__*/null"), 1)
+
+    def test_the_template_works_on_iphone_ipad_and_mac(self):
+        with open(os.path.join(dash.HERE, "template.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        # notch and Dynamic Island, no zoom on rotate, and a layout for phones, iPad portrait and big Macs
+        for need in ("viewport-fit=cover", "env(safe-area-inset-left)", "text-size-adjust", "-webkit-backdrop-filter",
+                     "(max-width: 640px)", "(max-width: 900px)", "(min-width: 1800px)", "(pointer: coarse)",
+                     "pointerdown", "replaceChildren = function"):
+            self.assertIn(need, page)
+        # CSS that iOS 15 Safari does not have
+        for newer in ("color-mix(", ":has(", "@container", "inset:"):
+            self.assertNotIn(newer, page)
 
 
 if __name__ == "__main__":

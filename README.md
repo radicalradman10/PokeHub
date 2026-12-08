@@ -148,6 +148,11 @@ is one HTML file on your computer, `pokehub.html` next to `cards/`: it holds
 your data, so leave it out of anything you share. `uninstall` takes the app
 away again.
 
+The page fits any screen, from an iPhone to a 6K display: tabs for each part,
+one column on phones, more columns on wide screens, and no sideways scrolling.
+Its layout was checked at iPhone, iPad and Mac screen sizes, though not yet in
+Safari on a real device.
+
 ## The tools
 
 All standard-library Python. The network tools are polite about it: one
