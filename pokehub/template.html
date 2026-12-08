@@ -188,7 +188,8 @@ details.numbers summary { cursor: pointer; color: var(--ink-2); font-size: 12.5p
 /* settings: fields, switches, the save bar */
 [hidden] { display: none !important; }
 .sgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
-.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin-top: 12px; }
+/* boxes in a row line up along the bottom when a long label wraps ("Ultra-Premium Collection" on a phone) */
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin-top: 12px; align-items: end; }
 .fields.f3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field.span2 { grid-column: 1 / -1; }
@@ -729,7 +730,9 @@ const D = /*__DATA__*/null;
   }
 
   // ---------- drops ----------
-  const TYPE_LABEL = { "booster-box": "booster box", "etb": "ETB", "bundle": "bundle", "tin": "tin", "blister": "blister", "other": "everything else" };
+  const TYPE_LABEL = { "booster-box": "booster box", "etb": "ETB", "bundle": "bundle", "ultra-premium-collection": "Ultra-Premium Collection",
+    "super-premium-collection": "Super-Premium Collection", "poster-collection": "poster collection", "tech-sticker-collection": "tech sticker collection",
+    "tin": "tin", "mini-tin": "mini tin", "blister": "blister", "other": "everything else" };
   const PRODUCT = { "etb": "Elite Trainer Box", "booster-box": "Booster box", "bundle": "Booster bundle", "collection": "Collection", "tin": "Tin", "blister": "Blister", "other": "Other" };
   function drops() {
     const bar = RS.worth_it_score;
@@ -817,7 +820,7 @@ const D = /*__DATA__*/null;
       el("div", { class: "tile" }, el("div", { class: "big", text: money(b.remaining) }), el("div", { class: "small", text: "left of " + money(b.monthly_limit) })),
       el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": b.monthly_limit, "aria-valuenow": b.spent_this_month, "aria-label": "Spent this month" }, el("span", { style: "width:" + spentPct + "%" })),
       el("div", { class: "small muted", text: money(b.spent_this_month) + " spent · tax included" + (b.reserve ? " · keep back " + money(b.reserve) : "") }));
-    const mp = r.max_price_by_type || {}, PT = ["booster-box", "etb", "bundle", "tin", "blister"];
+    const mp = r.max_price_by_type || {}, PT = Object.keys(mp);
     const each = PT.map(t => mp[t] != null ? mp[t] : r.per_item_max).concat([r.per_item_max]);
     const rules = el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: "Your rules" }), el("a", { class: "meta", href: "#settings", text: "Change in Settings →" })),
       el("dl", { class: "kv" },
@@ -863,16 +866,19 @@ const D = /*__DATA__*/null;
   // (D.edit) and Save writes cards/config.json and cards/watch.json through it. The file copy has no token: it
   // shows the same values and changes nothing.
   // A field is [path, kind, label, before, after, tooltip]; the kinds and their ranges are pokehub.py's SETTINGS_FIELDS.
-  const PRICE_PATHS = ["budget.max_price_by_type.booster-box", "budget.max_price_by_type.etb", "budget.max_price_by_type.bundle",
-    "budget.max_price_by_type.tin", "budget.max_price_by_type.blister", "budget.per_item_max"];
   const SET_GROUPS = [
     { title: "Price rules", unit: "each, before tax", wide: true, f3: true, fields: [
       ["budget.max_price_by_type.booster-box", "price", "Booster box", "$", "", "Most you'll pay for one booster box. Over it, it isn't bought."],
       ["budget.max_price_by_type.etb", "price", "ETB", "$", "", "Most you'll pay for one Elite Trainer Box. Over it, it isn't bought."],
       ["budget.max_price_by_type.bundle", "price", "Bundle", "$", "", "Most you'll pay for one booster bundle. Over it, it isn't bought."],
+      ["budget.max_price_by_type.ultra-premium-collection", "price", "Ultra-Premium Collection", "$", "", "Most you'll pay for one Ultra-Premium Collection. Over it, it isn't bought."],
+      ["budget.max_price_by_type.super-premium-collection", "price", "Super-Premium Collection", "$", "", "Most you'll pay for one Super-Premium Collection. Over it, it isn't bought."],
+      ["budget.max_price_by_type.poster-collection", "price", "Poster collection", "$", "", "Most you'll pay for one poster collection. Over it, it isn't bought."],
+      ["budget.max_price_by_type.tech-sticker-collection", "price", "Tech sticker collection", "$", "", "Most you'll pay for one tech sticker collection. Over it, it isn't bought."],
       ["budget.max_price_by_type.tin", "price", "Tin", "$", "", "Most you'll pay for one tin. Over it, it isn't bought."],
+      ["budget.max_price_by_type.mini-tin", "price", "Mini tin", "$", "", "Most you'll pay for one mini tin. Over it, it isn't bought."],
       ["budget.max_price_by_type.blister", "price", "Blister", "$", "", "Most you'll pay for one blister. Over it, it isn't bought."],
-      ["budget.per_item_max", "price", "Everything else", "$", "", "Most you'll pay for anything else: collections, packs, singles."]] },
+      ["budget.per_item_max", "price", "Everything else", "$", "", "Most you'll pay for anything else: other collections, packs, singles."]] },
     { title: "Budget", fields: [
       ["budget.monthly_limit", "money", "Monthly limit", "$", "", "Buys minus refunds in a month, tax included."],
       ["budget.reserve", "money", "Keep back", "$", "", "Never spent: comes off the monthly limit."],
@@ -897,6 +903,8 @@ const D = /*__DATA__*/null;
       ["snipe.refresh_seconds", "count", "Refresh every", "", "s", "How often the product page is refreshed before it opens."],
       ["ship.handling_days", "count0", "Ship within", "", "days", "Sales not shipped by then are flagged late."],
       ["grade.grader", "choice", "Grader", "", "", "Whose centering limits and fees card-grade uses."]] }];
+  // every price rule, "everything else" last: a save that changes one sends them all
+  const PRICE_PATHS = SET_GROUPS[0].fields.map(f => f[0]);
   const CHOICES = { "resale.marketplace": [["ebay", "eBay"], ["tcgplayer", "TCGplayer"]], "grade.grader": [["PSA", "PSA"], ["CGC", "CGC"]] };
   const SAVED_KEY = "pokehub-saved";
   // the same checks as pokehub.py: [value, null] or [null, why]

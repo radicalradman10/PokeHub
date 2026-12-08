@@ -172,7 +172,12 @@ class Build(Fixture):
         got = [(s["store"], s["ptype"], s["effective_max"]) for s in data["stock"]["items"]]
         self.assertEqual(got, [("A", "etb", 45), ("B", "etb", 45), ("C", "other", 30)])
         self.assertEqual(data["budget"]["rules"]["max_price_by_type"],
-                         {"booster-box": 200, "etb": 45, "bundle": 200, "tin": 200, "blister": 200})
+                         {"booster-box": 200, "etb": 45, "bundle": 200, "ultra-premium-collection": 200,
+                          "super-premium-collection": 200, "poster-collection": 200, "tech-sticker-collection": 200,
+                          "tin": 200, "mini-tin": 200, "blister": 200})
+        # Settings has a box for every price rule card-budget knows
+        self.assertEqual([f[0] for f in dash.SETTINGS_FIELDS if f[0].startswith("budget.max_price_by_type.")],
+                         ["budget.max_price_by_type." + t for t in data["budget"]["rules"]["max_price_by_type"]])
 
     def test_the_page_has_a_settings_tab_that_is_read_only_as_a_file(self):
         out, data = dash.build(self.d, today=TODAY)

@@ -53,9 +53,11 @@ plain words. Only money they can afford to lose.
 - **monthly_limit**: the most they spend in one calendar month (default 300).
 - **per_item_max**: the most they pay for one unit, before tax (default 200).
 - **max_price_by_type** (price rules): the most they pay for one unit, before
-  tax, of each product type: booster box, ETB, bundle, tin, blister. Anything
-  else (collections, packs, singles) uses `per_item_max`, and so does a type
-  left out. Over its rule, a product is never proposed, planned or bought.
+  tax, of each product type: booster box, ETB, bundle, Ultra-Premium
+  Collection, Super-Premium Collection, poster collection, tech sticker
+  collection, tin, mini tin, blister. Anything else (other collections, packs,
+  singles) uses `per_item_max`, and so does a type left out. Over its rule, a
+  product is never proposed, planned or bought.
 - **max_qty_per_product**: the most units of one product in a month (default 2).
 - **reserve**: dollars of the monthly limit they always keep back (default 0).
 - **sales_tax_pct**: their local sales tax rate (default 8). It is only an
@@ -78,7 +80,7 @@ python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "..." --item-id sealed/... 
 | --- | --- |
 | monthly limit | what this month already spent (buys minus refunds) plus this total is over `monthly_limit` |
 | reserve | the buy would leave less than `reserve` of the month's limit |
-| price rule | the price of one unit, before tax, is over its type's rule in `max_price_by_type`, else over `per_item_max`. The type is `--product`, else the item id (`sealed/...-etb`), else the name ("Elite Trainer Box", "Booster Box", "Bundle", "Tin", "Blister") |
+| price rule | the price of one unit, before tax, is over its type's rule in `max_price_by_type`, else over `per_item_max`. The type is `--product`, else the item id (`sealed/...-etb`), else the name ("Elite Trainer Box", "Ultra-Premium Collection" or "UPC", "Super-Premium Collection", "Poster Collection", "Tech Sticker Collection", "Mini Tin", "Booster Box", "Bundle", "Blister", "Tin"). card-scout's broader `collection` and `tin` are narrowed by the name, so its "Mini Tin" uses the mini tin rule |
 | quantity | this quantity plus the same product bought this month is over `max_qty_per_product` |
 | pre-order | it is a pre-order and `allow_preorders` is false |
 | blocked | the item id or name is on the `blocked` list |

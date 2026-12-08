@@ -87,8 +87,9 @@ bookmark opens that tab; printing prints every tab.
   never worth buying; a store page's max is the lower of its own max and its
   type's rule.
 - **Settings**: every rule in `cards/config.json`, in groups: the price rules
-  (booster box, ETB, bundle, tin, blister and everything else, each a max per
-  item before tax), the budget, the sell rule, drops and store checks, release
+  (booster box, ETB, bundle, Ultra-Premium Collection, Super-Premium
+  Collection, poster collection, tech sticker collection, tin, mini tin,
+  blister and everything else, each a max per item before tax), the budget, the sell rule, drops and store checks, release
   day, shipping and grading, and each store page's max price. Values are
   checked as you type, with the reason under the field. Save writes only what
   changed and keeps the old file as `.bak`; if the files changed since the page

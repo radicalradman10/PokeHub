@@ -355,7 +355,9 @@ def build(data_dir, out=None, today=None):
 # config.json and watch.json as the page read them), merges only the changed values (other keys
 # are kept), copies each old file to <name>.bak and replaces it in one step. Nothing else is written.
 
-SETTINGS_TYPES = ("booster-box", "etb", "bundle", "tin", "blister")
+# card-budget's PRICE_TYPES, in the same order (a test keeps them equal)
+SETTINGS_TYPES = ("booster-box", "etb", "bundle", "ultra-premium-collection", "super-premium-collection",
+                  "poster-collection", "tech-sticker-collection", "tin", "mini-tin", "blister")
 
 # (path in config.json, kind, extra). Kinds: price (> 0), money (>= 0), pct (0-100), pct+ (> 0, <= 100),
 # gain (0-1000), count (whole, >= 1), count0 (whole, >= 0), score (whole, 0-100), bool, choice, list.

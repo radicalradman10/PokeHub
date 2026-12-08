@@ -258,13 +258,55 @@ class PriceRules(unittest.TestCase):
         pt = budget.product_type
         self.assertEqual(pt({"item_id": "sealed/pitch-black-etb", "name": "x"}), "etb")
         self.assertEqual(pt({"name": "Mega Evolution: Flowing Fists Booster Box (36 packs)"}), "booster-box")
-        self.assertEqual(pt({"name": "Wonderful Waters Mini Tin (5 designs)"}), "tin")
+        self.assertEqual(pt({"name": "Wonderful Waters Mini Tin (5 designs)"}), "mini-tin")
+        self.assertEqual(pt({"name": "Mega Lucario ex Tin"}), "tin")
         self.assertEqual(pt({"name": "Prismatic Evolutions Booster Bundle"}), "bundle")
         self.assertEqual(pt({"name": "Destined Rivals 3-Pack Blister"}), "blister")
         self.assertEqual(pt({"name": "Pokémon Day 2027 Collection"}), "other")
         self.assertEqual(pt({"name": "Tinkaton ex"}), "other")
         self.assertEqual(pt({"product": "pack", "name": "Elite Trainer Box"}), "other")
         self.assertEqual(pt({"product": "etb", "name": "anything"}), "etb")
+
+    def test_the_newer_types_from_names(self):
+        pt = budget.product_type
+        self.assertEqual(pt({"name": "Mega Charizard X ex Ultra-Premium Collection"}), "ultra-premium-collection")
+        self.assertEqual(pt({"name": "Prismatic Evolutions Super-Premium Collection"}), "super-premium-collection")
+        self.assertEqual(pt({"name": "Destined Rivals Poster Collection"}), "poster-collection")
+        self.assertEqual(pt({"name": "Black Bolt Tech Sticker Collection"}), "tech-sticker-collection")
+        self.assertEqual(pt({"name": "Paldean Fates Mini Tins"}), "mini-tin")
+        self.assertEqual(pt({"name": "Pokemon 151 UPC"}), "ultra-premium-collection")
+        self.assertEqual(pt({"name": "Mega Rayquaza ex Premium Tournament Collection"}), "other")
+        self.assertEqual(pt({"name": "Premium Collection"}), "other")
+
+    def test_card_scout_types_are_narrowed_by_name(self):
+        # card-scout files these under "collection" and "tin": the name says which rule applies
+        pt = budget.product_type
+        self.assertEqual(pt({"product": "collection", "name": "Mega Charizard X ex Ultra-Premium Collection"}),
+                         "ultra-premium-collection")
+        self.assertEqual(pt({"product": "collection", "name": "Black Bolt Tech Sticker Collection"}),
+                         "tech-sticker-collection")
+        self.assertEqual(pt({"product": "tin", "name": "Wonderful Waters Mini Tin (5 designs)"}), "mini-tin")
+        self.assertEqual(pt({"product": "collection", "name": "Pokémon Day 2027 Collection"}), "other")
+        self.assertEqual(pt({"product": "etb", "name": "Pokemon Center ETB plus Mini Tin"}), "etb")   # never across types
+        self.assertEqual(pt({"product": "super-premium-collection", "name": "x"}), "super-premium-collection")
+
+    def test_slug_picks_the_longest_type(self):
+        pt = budget.product_type
+        self.assertEqual(pt({"item_id": "sealed/paldean-fates-mini-tin", "name": "x"}), "mini-tin")
+        self.assertEqual(pt({"item_id": "sealed/prismatic-super-premium-collection", "name": "x"}), "super-premium-collection")
+        self.assertEqual(pt({"item_id": "sealed/lucario-tin", "name": "x"}), "tin")
+
+    def test_a_new_type_over_its_rule_is_blocked(self):
+        it = {"name": "Mega Charizard X ex Ultra-Premium Collection", "product": "collection", "qty": 1,
+              "price_each": 129.99, "store": "Target", "preorder": False}
+        res = budget.check_purchase(cfg(max_price_by_type={"ultra-premium-collection": 120}, monthly_limit=1000),
+                                    [], it, "2027-02-06")
+        self.assertEqual(res["verdict"], "BLOCK")
+        self.assertTrue(res["reasons"][0].startswith(
+            "price rule: $129.99 each is over your Ultra-Premium Collection max of $120.00"), res["reasons"])
+        it["product"], it["name"], it["price_each"] = "tin", "Some Mini Tin", 9.99
+        res = budget.check_purchase(cfg(max_price_by_type={"mini-tin": 8, "tin": 30}), [], it, "2027-02-06")
+        self.assertEqual((res["verdict"], res["product"]), ("BLOCK", "mini-tin"))
 
     def test_cli_product_flag(self):
         with tempfile.TemporaryDirectory() as d:

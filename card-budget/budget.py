@@ -72,12 +72,25 @@ DEFAULTS = {
     "ship": {"handling_days": 2},
     "grade": {"grader": "PSA"},
 }
-PRICE_TYPES = ("booster-box", "etb", "bundle", "tin", "blister")
-TYPE_LABELS = {"booster-box": "booster box", "etb": "ETB", "bundle": "bundle", "tin": "tin",
-               "blister": "blister", "other": "everything else"}
-PRODUCTS = ("booster-box", "etb", "bundle", "collection", "tin", "blister", "pack", "other")
-_NAME_TYPES = (("elite trainer box", "etb"), ("booster box", "booster-box"), ("booster display", "booster-box"),
-               ("bundle", "bundle"), ("blister", "blister"), (" tin", "tin"))
+PRICE_TYPES = ("booster-box", "etb", "bundle", "ultra-premium-collection", "super-premium-collection",
+               "poster-collection", "tech-sticker-collection", "tin", "mini-tin", "blister")
+TYPE_LABELS = {"booster-box": "booster box", "etb": "ETB", "bundle": "bundle",
+               "ultra-premium-collection": "Ultra-Premium Collection", "super-premium-collection": "Super-Premium Collection",
+               "poster-collection": "poster collection", "tech-sticker-collection": "tech sticker collection",
+               "tin": "tin", "mini-tin": "mini tin", "blister": "blister", "other": "everything else"}
+PRODUCTS = ("booster-box", "etb", "bundle", "collection", "ultra-premium-collection", "super-premium-collection",
+            "poster-collection", "tech-sticker-collection", "tin", "mini-tin", "blister", "pack", "other")
+# words in a name (lower case, hyphens as spaces), the most specific first; a leading space means a whole word
+_NAME_TYPES = (("elite trainer box", "etb"), ("ultra premium collection", "ultra-premium-collection"),
+               ("super premium collection", "super-premium-collection"), ("poster collection", "poster-collection"),
+               ("tech sticker collection", "tech-sticker-collection"), ("mini tin", "mini-tin"),
+               ("booster box", "booster-box"), ("booster display", "booster-box"), ("bundle", "bundle"),
+               ("blister", "blister"), (" upc", "ultra-premium-collection"), (" spc", "super-premium-collection"),
+               (" tin", "tin"))
+# card-scout's types are broader than the price rules: its "collection" or "tin" is narrowed by the name
+_NARROWS = {"collection": ("ultra-premium-collection", "super-premium-collection", "poster-collection",
+                           "tech-sticker-collection"),
+            "tin": ("mini-tin",)}
 LEDGER_HEADER = ["date", "type", "item_id", "name", "qty", "unit_price", "amount", "store", "note"]
 TYPES = ("buy", "sell", "fee", "ship", "refund")
 CENT = 0.005
@@ -242,21 +255,30 @@ def _blocked_hit(item, blocked):
     return None
 
 
-def product_type(item):
-    """The price-rule type of an item: one of PRICE_TYPES, or "other" (everything else).
-    Its "product" first, then the slug of its item id, then words in its name."""
-    given = str(item.get("product") or "").strip().lower()
-    if given:
-        return given if given in PRICE_TYPES else "other"
+def _found_type(item):
+    """The type the item id's slug or the name says, or None."""
     slug = str(item.get("item_id") or "").strip().lower().rsplit("/", 1)[-1]
-    for t in PRICE_TYPES:
+    for t in sorted(PRICE_TYPES, key=len, reverse=True):           # "-mini-tin" before "-tin"
         if slug == t or slug.endswith("-" + t):
             return t
     name = " " + " ".join(str(item.get("name") or "").lower().replace("-", " ").split()) + " "
     for words, t in _NAME_TYPES:
         if words in name and (not words.startswith(" ") or (words + " ") in name or (words + "s ") in name):
             return t
-    return "other"
+    return None
+
+
+def product_type(item):
+    """The price-rule type of an item: one of PRICE_TYPES, or "other" (everything else).
+    Its "product" first (card-scout's "collection" and "tin" narrowed by the name, as in "Mini Tin" or
+    "Ultra-Premium Collection"), then the slug of its item id, then words in its name."""
+    given = str(item.get("product") or "").strip().lower()
+    found = _found_type(item)
+    if given:
+        if found in _NARROWS.get(given, ()):
+            return found
+        return given if given in PRICE_TYPES else "other"
+    return found or "other"
 
 
 def price_rule(config, ptype):
