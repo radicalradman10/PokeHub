@@ -241,7 +241,7 @@ def budget_check(budget, cfg, data_dir, doc, order, today, total=None):
     ledger = budget.read_ledger(os.path.join(data_dir, "ledger.csv")) + pending_rows(doc, order.get("id"))
     item = {"name": order["name"], "item_id": order.get("item_id", ""), "qty": order["qty"],
             "price_each": order["price_each"], "store": order.get("store", ""),
-            "preorder": bool(order.get("preorder"))}
+            "preorder": bool(order.get("preorder")), "product": order.get("product") or ""}
     if order.get("shipping"):
         item["shipping"] = order["shipping"]
     if total is not None:
@@ -318,6 +318,7 @@ def cmd_plan(a):
     if drop:
         order["name"] = order.get("name") or drop.get("name", "")
         order["item_id"] = order.get("item_id") or "sealed/%s" % drop["id"]
+        order["product"] = order.get("product") or drop.get("product") or ""
         if order.get("price_each") is None and drop.get("msrp"):
             order["price_each"] = float(drop["msrp"])
         lim = (drop.get("signals") or {}).get("limit_per_customer") or 0

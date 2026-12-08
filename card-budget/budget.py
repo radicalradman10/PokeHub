@@ -17,7 +17,11 @@ folder). A key you leave out uses the default below, and the tool says so.
 
   monthly_limit        the most you spend in one calendar month: buys minus refunds, sales tax
                        included, counted in the month of --today
-  per_item_max         the most you pay for one unit, before tax
+  per_item_max         the most you pay for one unit, before tax: the "everything else" price rule
+  max_price_by_type    price rules: the most you pay for one unit, before tax, by product type
+                       ({"booster-box": 160, "etb": 55, "bundle": 30, "tin": 25, "blister": 15});
+                       a type left out uses per_item_max. The type comes from the item's
+                       "product", else its item id ("sealed/...-etb"), else its name
   max_qty_per_product  the most units of one product in a calendar month: this buy plus the buys
                        of the same product (item id, else name) already in the ledger that month
   reserve              dollars of the monthly limit you keep back: a buy may not leave less than this
@@ -68,6 +72,12 @@ DEFAULTS = {
     "ship": {"handling_days": 2},
     "grade": {"grader": "PSA"},
 }
+PRICE_TYPES = ("booster-box", "etb", "bundle", "tin", "blister")
+TYPE_LABELS = {"booster-box": "booster box", "etb": "ETB", "bundle": "bundle", "tin": "tin",
+               "blister": "blister", "other": "everything else"}
+PRODUCTS = ("booster-box", "etb", "bundle", "collection", "tin", "blister", "pack", "other")
+_NAME_TYPES = (("elite trainer box", "etb"), ("booster box", "booster-box"), ("booster display", "booster-box"),
+               ("bundle", "bundle"), ("blister", "blister"), (" tin", "tin"))
 LEDGER_HEADER = ["date", "type", "item_id", "name", "qty", "unit_price", "amount", "store", "note"]
 TYPES = ("buy", "sell", "fee", "ship", "refund")
 CENT = 0.005
@@ -232,11 +242,39 @@ def _blocked_hit(item, blocked):
     return None
 
 
+def product_type(item):
+    """The price-rule type of an item: one of PRICE_TYPES, or "other" (everything else).
+    Its "product" first, then the slug of its item id, then words in its name."""
+    given = str(item.get("product") or "").strip().lower()
+    if given:
+        return given if given in PRICE_TYPES else "other"
+    slug = str(item.get("item_id") or "").strip().lower().rsplit("/", 1)[-1]
+    for t in PRICE_TYPES:
+        if slug == t or slug.endswith("-" + t):
+            return t
+    name = " " + " ".join(str(item.get("name") or "").lower().replace("-", " ").split()) + " "
+    for words, t in _NAME_TYPES:
+        if words in name and (not words.startswith(" ") or (words + " ") in name or (words + "s ") in name):
+            return t
+    return "other"
+
+
+def price_rule(config, ptype):
+    """(max per unit before tax, label) for a price-rule type. A type with no rule uses per_item_max."""
+    b = copy.deepcopy(DEFAULTS["budget"])
+    b.update((config or {}).get("budget") or {})
+    rules = b.get("max_price_by_type") or {}
+    if ptype in PRICE_TYPES and rules.get(ptype) not in (None, ""):
+        return _num(rules[ptype]), TYPE_LABELS[ptype]
+    v = b.get("per_item_max")
+    return (None if v in (None, "") else _num(v)), "per-item"
+
+
 def check_purchase(config, ledger, item, today):
     """Pure function. PASS or BLOCK for one planned purchase, with the reasons.
 
     item = {"name", "item_id", "qty", "price_each", "store", "preorder": bool}
-    optional: "shipping" (added to the total), "total" (the real checkout total, which then
+    optional: "product" (a card-scout product type, for the price rules), "shipping" (added to the total), "total" (the real checkout total, which then
     replaces the estimate)."""
     b = copy.deepcopy(DEFAULTS["budget"])
     b.update((config or {}).get("budget") or {})
@@ -281,9 +319,12 @@ def check_purchase(config, ledger, item, today):
         reasons.append("blocked: %r is on your blocked list" % hit)
     if item.get("preorder") and not b.get("allow_preorders", True):
         reasons.append("preorder: pre-orders are off (\"allow_preorders\": false)")
-    per_item = b.get("per_item_max")
-    if per_item not in (None, "") and price > _num(per_item) + CENT:
-        reasons.append("per item: %s each is over your %s per-item max" % (money(price), money(per_item)))
+    ptype = product_type(item)
+    rule, label = price_rule(config, ptype)
+    if rule is not None and price > rule + CENT:
+        reasons.append("price rule: %s each is over your %s max of %s" % (money(price), label, money(rule))
+                       if label != "per-item" else
+                       "per item: %s each is over your %s per-item max" % (money(price), money(rule)))
     max_qty = b.get("max_qty_per_product")
     had = units_this_month(ledger, item, today)
     if max_qty not in (None, "") and qty and qty + had > _num(max_qty) + 1e-9:
@@ -311,6 +352,8 @@ def check_purchase(config, ledger, item, today):
         "reserve": reserve,
         "sales_tax_pct": tax,
         "units_this_month": had,
+        "product": ptype,
+        "price_rule": rule,
     }
 
 
@@ -430,6 +473,8 @@ def cmd_check(a):
     ledger = read_ledger(os.path.join(a.dir, "ledger.csv"))
     item = {"name": a.name or a.item_id, "item_id": a.item_id or "", "qty": a.qty, "price_each": a.price,
             "store": a.store or "", "preorder": bool(a.preorder)}
+    if a.product:
+        item["product"] = a.product
     if a.shipping is not None:
         item["shipping"] = a.shipping
     if a.total is not None:
@@ -520,6 +565,7 @@ def main(argv=None):
     p.add_argument("--price", type=float, required=True, help="price each, before tax")
     p.add_argument("--store")
     p.add_argument("--preorder", action="store_true")
+    p.add_argument("--product", choices=PRODUCTS, help="the product type, for your price rules")
     p.add_argument("--shipping", type=float, help="shipping to add to the total")
     p.add_argument("--total", type=float, help="the real checkout total, if you have it")
     p = sub.add_parser("log", help="append a buy, sell, fee, ship or refund to the ledger")

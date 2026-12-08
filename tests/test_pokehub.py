@@ -142,6 +142,55 @@ class Build(Fixture):
         got = [(s["store"], s["status"], s["price"], s["max_price"]) for s in data["stock"]["items"]]
         self.assertEqual(got, [("Shop A", "in_stock", 59.99, 49.99), ("Shop B", "not_checked", None, 49.99)])
 
+    def rules(self, **types):
+        path = os.path.join(self.d, "config.json")
+        with open(path, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        cfg["budget"]["max_price_by_type"] = types
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh)
+
+    def test_drop_over_its_type_rule_is_marked(self):
+        self.rules(etb=55)
+        _, data = dash.build(self.d, today=TODAY)
+        d = dict((x["id"], x) for x in data["drops"]["drops"])
+        self.assertTrue(d["delta-reign-pokemon-center-etb"]["over_max"])        # etb at 59.99
+        self.assertEqual(d["delta-reign-pokemon-center-etb"]["type_max"], 55)
+        self.assertFalse(d["flowing-fists-etb"]["over_max"])                     # no MSRP: not judged
+        self.assertFalse(d["pokemon-day-2027-collection"]["over_max"])           # everything else: 200
+        self.assertEqual(d["pokemon-day-2027-collection"]["ptype"], "other")
+
+    def test_stock_effective_max_is_the_lower(self):
+        self.rules(etb=45)
+        self.write("drops.json", {"drops": [{"id": "d1", "name": "Some Box", "product": "etb"}]})
+        self.write("watch.json", {"items": [
+            {"drop_id": "d1", "name": "Some Box", "store": "A", "url": "https://a.example/", "max_price": 49.99},
+            {"drop_id": "", "name": "Phantasmal Flames Elite Trainer Box", "store": "B", "url": "https://b.example/",
+             "max_price": None},
+            {"drop_id": "", "name": "Mystery Collection", "store": "C", "url": "https://c.example/", "max_price": 30}]})
+        _, data = dash.build(self.d, today=TODAY)
+        got = [(s["store"], s["ptype"], s["effective_max"]) for s in data["stock"]["items"]]
+        self.assertEqual(got, [("A", "etb", 45), ("B", "etb", 45), ("C", "other", 30)])
+        self.assertEqual(data["budget"]["rules"]["max_price_by_type"],
+                         {"booster-box": 200, "etb": 45, "bundle": 200, "tin": 200, "blister": 200})
+
+    def test_the_page_has_a_settings_tab_that_is_read_only_as_a_file(self):
+        out, data = dash.build(self.d, today=TODAY)
+        with open(out, encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn('<a href="#settings">Settings</a>', page)
+        self.assertIn("function settingsSec()", page)
+        self.assertIn('"edit":null', page)                                 # the file never carries a token
+        self.assertEqual(data["settings"]["config"]["budget.max_price_by_type.etb"], 200)
+        self.assertIn("Open PokeHub from its app to change these.", page)
+
+    def test_the_settings_tab_has_every_setting_with_its_kind(self):
+        # the page checks values before saving; its kinds must be the ones pokehub.py enforces
+        with open(os.path.join(ROOT, "pokehub", "template.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        for path, kind, _ in dash.SETTINGS_FIELDS:
+            self.assertIn('["%s", "%s",' % (path, kind), page, path)
+
     def test_card_pictures_come_from_the_lookup_cache(self):
         os.makedirs(os.path.join(self.d, "cache"))
         self.write(os.path.join("cache", "collect-card-sv08.5-161.json"),

@@ -559,7 +559,7 @@ def plan_drops(drops_doc, orders, ledger, watch, stock, cfg, s, budget, today):
         verdict, res, qty = None, None, 0
         for q in range(max(cap, 1), 0, -1):
             item = {"name": d.get("name", ""), "item_id": "sealed/" + d.get("id", ""), "qty": q,
-                    "price_each": price, "store": store, "preorder": bool(preorder)}
+                    "price_each": price, "store": store, "preorder": bool(preorder), "product": d.get("product") or ""}
             res = budget.check_purchase(cfg, list(ledger) + pending, item, rel.isoformat())
             verdict, qty = res.get("verdict"), q
             if verdict == "PASS":
@@ -568,8 +568,8 @@ def plan_drops(drops_doc, orders, ledger, watch, stock, cfg, s, budget, today):
             blocked.append({"drop": d, "price_each": price, "store": store, "result": res})
             continue
         order = {"id": _next_id(taken, d.get("release")), "drop_id": d.get("id"), "item_id": "sealed/" + d.get("id"),
-                 "name": d.get("name", ""), "store": store, "url": url, "qty": qty, "price_each": price,
-                 "release_at": _release_at(d), "from": "card-resale", "status": "proposed", "budget": "PASS",
+                 "name": d.get("name", ""), "product": d.get("product") or "", "store": store, "url": url, "qty": qty,
+                 "price_each": price, "release_at": _release_at(d), "from": "card-resale", "status": "proposed", "budget": "PASS",
                  "yes_text": "", "yes_at": "", "total": None,
                  "note": "card-resale %s: budget PASS, about %s incl. tax; %s left that month after it. Why: %s"
                          % (today.isoformat(), money(res.get("total", 0)), money(res.get("remaining_after", 0)),

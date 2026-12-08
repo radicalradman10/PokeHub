@@ -237,6 +237,20 @@ class Weekly(unittest.TestCase):
                 ids = [x["order"]["drop_id"] for x in p["new"]]
                 self.assertNotIn("delta-reign-pokemon-center-etb", ids)
 
+    def test_weekly_skips_a_drop_over_its_type_rule(self):
+        doc = drops()
+        for d in doc["drops"]:
+            if d["id"] == "flowing-fists-etb":
+                d.update(worth_it=True, msrp=59.99, name="Flowing Fists Special Box")  # the type comes from "product"
+        p = self.plan(BUDGETS[-1], c=cfg(max_price_by_type={"etb": 55}), doc=doc)
+        self.assertNotIn("flowing-fists-etb", [x["order"]["drop_id"] for x in p["new"]])
+        hit = [x for x in p["blocked"] if x["drop"]["id"] == "flowing-fists-etb"]
+        self.assertEqual(len(hit), 1)
+        self.assertTrue(hit[0]["result"]["reasons"][0].startswith("price rule: $59.99 each is over your ETB max"))
+        new = self.plan(BUDGETS[-1], c=cfg(max_price_by_type={"etb": 60}), doc=doc)["new"]
+        o = next(x["order"] for x in new if x["order"]["drop_id"] == "flowing-fists-etb")
+        self.assertEqual(o["product"], "etb")
+
     def test_never_a_second_order_for_the_same_drop(self):
         for b in BUDGETS:
             with self.subTest(budget=b.__name__):

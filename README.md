@@ -72,8 +72,8 @@ in by you, through Claude in Chrome.
 | `/card-collect` | Collection Keeper | Your binder: what you own, what you paid, what it's worth today, gain or loss, set completion. |
 | `/card-fake` | Fake Spotter | Scores a listing's risk with every red flag and why, checks whether a collector number can exist in its set, and walks the card-in-hand checks. |
 | `/card-ship` | Shipper | Picks the right way to ship each sale (envelope, bubble mailer, box, signature), prints the packing checklist, and tracks what's due. |
-| `/card-budget` | Budget Keeper | Your monthly limit, per-item cap and per-product quantity. Every buy is checked before it is lined up. |
-| `/pokehub` | PokeHub | One page for all of it, and a PokeHub app that opens it: binder value over time, top cards with pictures, movers, stock, drops, sell signals, budget. Read only. |
+| `/card-budget` | Budget Keeper | Your monthly limit, a price rule for each product type (booster box, ETB, bundle, tin, blister, everything else) and per-product quantity. Every buy is checked before it is lined up. |
+| `/pokehub` | PokeHub | One page for all of it, and a PokeHub app that opens it: binder value over time, top cards with pictures, movers, stock, drops, sell signals, budget, and a Settings tab where you change every rule, including a price rule per product type. It writes nothing but your settings, and only when you press Save. |
 
 ## How to use it
 

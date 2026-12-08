@@ -216,3 +216,61 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ETB = {"name": "Mega Evolution: Flowing Fists Elite Trainer Box", "item_id": "sealed/flowing-fists-etb", "qty": 1,
+       "price_each": 64.99, "store": "GameStop", "preorder": False}
+
+
+class PriceRules(unittest.TestCase):
+    def check(self, price, product=None, **budget_over):
+        it = dict(ETB, price_each=price)
+        if product:
+            it["product"] = product
+        return budget.check_purchase(cfg(**budget_over), [], it, "2027-02-06")
+
+    def test_etb_over_its_rule_is_blocked(self):
+        res = self.check(64.99, max_price_by_type={"etb": 55})
+        self.assertEqual(res["verdict"], "BLOCK")
+        self.assertTrue(res["reasons"][0].startswith("price rule: $64.99 each is over your ETB max of $55.00"),
+                        res["reasons"])
+        self.assertEqual(res["product"], "etb")
+        self.assertEqual(res["price_rule"], 55)
+
+    def test_at_the_rule_passes(self):
+        self.assertEqual(self.check(55.00, max_price_by_type={"etb": 55})["verdict"], "PASS")
+
+    def test_a_type_rule_replaces_the_per_item_max(self):
+        res = self.check(250.0, max_price_by_type={"etb": 300}, per_item_max=200, monthly_limit=1000)
+        self.assertEqual(res["verdict"], "PASS", res["reasons"])
+
+    def test_type_without_a_rule_uses_per_item_max(self):
+        res = self.check(25.0, product="tin", per_item_max=20, max_price_by_type={"etb": 55})
+        self.assertEqual(res["verdict"], "BLOCK")
+        self.assertIn("per-item max", res["reasons"][0])
+
+    def test_everything_else_is_per_item_max(self):
+        res = self.check(60.0, product="collection", per_item_max=50, max_price_by_type={"etb": 500})
+        self.assertEqual(res["verdict"], "BLOCK")
+        self.assertEqual(res["product"], "other")
+
+    def test_product_type_from_slug_and_name(self):
+        pt = budget.product_type
+        self.assertEqual(pt({"item_id": "sealed/pitch-black-etb", "name": "x"}), "etb")
+        self.assertEqual(pt({"name": "Mega Evolution: Flowing Fists Booster Box (36 packs)"}), "booster-box")
+        self.assertEqual(pt({"name": "Wonderful Waters Mini Tin (5 designs)"}), "tin")
+        self.assertEqual(pt({"name": "Prismatic Evolutions Booster Bundle"}), "bundle")
+        self.assertEqual(pt({"name": "Destined Rivals 3-Pack Blister"}), "blister")
+        self.assertEqual(pt({"name": "Pokémon Day 2027 Collection"}), "other")
+        self.assertEqual(pt({"name": "Tinkaton ex"}), "other")
+        self.assertEqual(pt({"product": "pack", "name": "Elite Trainer Box"}), "other")
+        self.assertEqual(pt({"product": "etb", "name": "anything"}), "etb")
+
+    def test_cli_product_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "config.json"), "w") as fh:
+                json.dump(cfg(max_price_by_type={"blister": 15}), fh)
+            code, out, _ = run(["check", "--dir", d, "--name", "Something", "--price", "19.99",
+                                "--product", "blister", "--today", "2027-01-10"])
+        self.assertEqual(code, 1)
+        self.assertIn("price rule: $19.99 each is over your blister max of $15.00", out)

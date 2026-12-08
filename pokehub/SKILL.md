@@ -4,12 +4,14 @@ description: >-
   PokeHub. One page for the whole pack, and an app that opens it: your binder
   value over time, your most valuable cards with pictures, the week's biggest
   price moves, stock pages, upcoming drops with their scores, sell signals and
-  your budget, with a "Needs you" list on top. Builds a single offline HTML file
-  from cards/ with the other skills' own code, and installs a PokeHub app
+  your budget, with a "Needs you" list on top, and a Settings tab for every
+  rule, including a price rule per product type. Builds a single offline HTML
+  file from cards/ with the other skills' own code, and installs a PokeHub app
   (Start menu, Applications or app launcher) that rebuilds it each time it
-  opens. Read only. Use when the user says "open PokeHub", "show my dashboard",
-  "rebuild PokeHub", "make it an app", "one page for everything", or "how is my
-  collection doing".
+  opens. It changes only your settings, and only when you press Save in the
+  app. Use when the user says "open PokeHub", "show my dashboard", "rebuild
+  PokeHub", "make it an app", "one page for everything", "change my settings
+  in the app", or "how is my collection doing".
 argument-hint: "[build | open | install | uninstall]"
 ---
 
@@ -18,8 +20,9 @@ argument-hint: "[build | open | install | uninstall]"
 PokeHub puts what the other eleven skills write into one page you can look
 at. It reads `cards/` with the pack's own code (card-collect values the binder,
 card-resale runs the sell rule, card-budget sums the month), so the numbers on
-the page are the numbers the skills report. It only shows things: nothing is
-bought, listed or sold from it.
+the page are the numbers the skills report. Nothing is bought, listed or sold
+from it. The one thing it writes is your rules: the Settings tab saves them to
+`cards/config.json` and `cards/watch.json` when you press Save.
 
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
@@ -28,6 +31,7 @@ python3 "${CLAUDE_SKILL_DIR}/pokehub.py" build                 # write pokehub.h
 python3 "${CLAUDE_SKILL_DIR}/pokehub.py" open                  # build, then open it in its own window
 python3 "${CLAUDE_SKILL_DIR}/pokehub.py" install [--dry-run]   # add the PokeHub app to this computer
 python3 "${CLAUDE_SKILL_DIR}/pokehub.py" uninstall             # take that app away again
+python3 "${CLAUDE_SKILL_DIR}/pokehub.py" serve                 # the helper `open` starts, so Settings can save
 ```
 
 Every command takes `--dir` (default `cards`). `build` also takes `--out PATH`,
@@ -40,12 +44,13 @@ On Windows run Python as `python` (or `py`) if `python3` is not found.
 | --- | --- |
 | `cards/collection.csv`, `cards/prices.csv` | the binder and its price history (card-collect, card-price); required |
 | `cards/drops.json` | upcoming drops and their scores (card-scout) |
-| `cards/stock.json`, `cards/watch.json` | the last stock check and your max prices (card-stock) |
-| `cards/ledger.csv`, `cards/config.json` | the budget and the rules (card-budget, card-resale) |
+| `cards/stock.json`, `cards/watch.json` | the last stock check and your max prices (card-stock); Settings writes the max prices in `watch.json` |
+| `cards/config.json.bak`, `cards/watch.json.bak` | the file as it was before the last save from Settings |
+| `cards/ledger.csv`, `cards/config.json` | the budget and the rules (card-budget, card-resale); Settings writes `config.json` |
 | `cards/orders.json`, `cards/listings/*.json` | proposed orders and listing drafts (card-resale, card-snipe) |
 | `cards/cache/collect-card-*.json` | the card pictures' addresses, from card-collect's TCGdex lookups |
 | `pokehub.html` (next to `cards/`) | the page it writes; it holds your data, so keep it out of anything you share |
-| `cards/state/pokehub-app.log` | one line about the app's last open |
+| `cards/state/pokehub-app.log` | a line for each open, helper start and stop, and save (the last 200) |
 
 It needs the other skills next to it (`../card-collect/binder.py`,
 `../card-resale/resale.py`, `../card-budget/budget.py`). If one is missing it
@@ -57,8 +62,8 @@ that much, so a $2 card's signal does not bury a $1,000 one.
 
 ## What the page shows
 
-One tab at a time: Overview, Collection, Stock, Drops, Sell signals, Budget
-and How it works. The address ends in the tab's name (`#collection`), so a
+One tab at a time: Overview, Collection, Stock, Drops, Sell signals, Budget,
+Settings and How it works. The address ends in the tab's name (`#collection`), so a
 bookmark opens that tab; printing prints every tab.
 
 - **Needs you** (top of Overview): what to act on, each with a link to it:
@@ -78,6 +83,17 @@ bookmark opens that tab; printing prints every tab.
   sparkline.
 - **Stock, Drops, Sell signals, Budget**: the same tables the skills print.
   The rule behind each one is behind its "i" button, so the tables stay short.
+  A drop whose MSRP is over its type's price rule says "Over your max" and is
+  never worth buying; a store page's max is the lower of its own max and its
+  type's rule.
+- **Settings**: every rule in `cards/config.json`, in groups: the price rules
+  (booster box, ETB, bundle, tin, blister and everything else, each a max per
+  item before tax), the budget, the sell rule, drops and store checks, release
+  day, shipping and grading, and each store page's max price. Values are
+  checked as you type, with the reason under the field. Save writes only what
+  changed and keeps the old file as `.bak`; if the files changed since the page
+  loaded (a run, another window) it says so and saves nothing. Opened as a file
+  instead of from the app, the tab shows the same values and changes nothing.
 
 The page is one file with no scripts from the web. It loads card pictures
 from TCGdex when it is opened, and works offline without them. Light and dark
@@ -107,8 +123,14 @@ Chromium browser, not yet in Safari on a real device.
   floor.
 - **Worth buying** means card-scout's `worth_it` and a release between today and
   `scout.horizon_days`, the same window `resale.py weekly` uses.
-- **Read only.** It never fetches, never changes a card file and never runs
-  another skill's command that writes.
+- **Only Settings writes.** It never fetches, never runs another skill's
+  command that writes, and changes no card file except `config.json` and
+  `watch.json`, from Settings, when you press Save.
+- **Price rules stop a buy.** A product over its type's max is not worth
+  buying: card-budget's check fails it, so the Monday run never proposes it
+  and /card-snipe never lines it up. The rules are card-budget's
+  (`budget.max_price_by_type`); a type with no rule of its own uses
+  `per_item_max`, "everything else".
 
 ## The app
 
@@ -121,10 +143,17 @@ folder you installed it from:
 | macOS | `~/Applications/PokeHub.app`, a small app bundle | not yet |
 | Linux | `~/.local/share/applications/pokehub.desktop` | not yet |
 
-`open` rebuilds the page, then opens it in its own window (Chrome, Edge,
-Chromium or Brave in app mode: no tabs, no address bar). With none of those it
-opens a normal browser tab. If the rebuild fails it opens the last page it
-built and says why (on Windows in a message box). Run `install` again after
+`open` rebuilds the page and starts PokeHub's helper, then opens the page in
+its own window (Chrome, Edge, Chromium or Brave in app mode: no tabs, no
+address bar). With none of those it opens a normal browser tab. If the rebuild
+fails it opens the last page it built and says why (on Windows in a message
+box).
+
+The helper is what lets Settings save. It serves the page on 127.0.0.1 (this
+computer only, a free port), with a key made fresh each time that only that
+window gets, and accepts nothing without it. It stops 90 seconds after the
+window closes, or after 12 hours. If it can't start, `open` opens the file
+instead and Settings is read only. Run `install` again after
 moving the pack or the data folder; `uninstall` removes only what `install`
 added.
 
@@ -165,11 +194,12 @@ listed under Drops as released and not as worth buying.
 
 ## What it never does
 
-- Never buys, lists, sells or reserves anything, and never asks for a yes: the
-  page has no buttons that act. Buying goes through /card-snipe and your yes.
+- Never buys, lists, sells or reserves anything, and never asks for a yes.
+  The only buttons that write are Settings' Save and Discard, and they change
+  only your rules. Buying goes through /card-snipe and your yes.
 - Never fetches prices or stock. It shows what the other skills recorded.
-- Never sends your data anywhere. The page stays on your computer; only the
-  card pictures are loaded from TCGdex.
+- Never sends your data anywhere. The page and its helper stay on your
+  computer (127.0.0.1); only the card pictures are loaded from TCGdex.
 
 ## Fine print
 

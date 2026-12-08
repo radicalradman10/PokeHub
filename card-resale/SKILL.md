@@ -57,7 +57,9 @@ today + `scout.horizon_days` (90). Quantity starts at
 and steps down until card-budget's `check_purchase` passes for the month of
 the release, counting every open order (proposed, ready, confirmed) as spent.
 A drop that already has an order is never proposed twice. Drops under the bar
-are listed as WATCHING with their score.
+are listed as WATCHING with their score. A drop priced over your price rule
+for its type (`budget.max_price_by_type`) is never proposed: it is listed
+with the reason instead.
 
 **Peak (the trailing rule).** From `cards/prices.csv`, one source (the one
 with the most points) and only prices since you bought it:

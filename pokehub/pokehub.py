@@ -14,16 +14,24 @@ Config (cards/config.json, optional): pokehub.sell_signal_floor (default 50): th
 list starts filtered to items worth at least this much.
 """
 import argparse
+import copy
 import csv
 import datetime
 import glob
+import hmac
+import http.server
+import hashlib
 import importlib.util
 import json
 import os
 import pathlib
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 import webbrowser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -214,9 +222,15 @@ def resale_section(resale, data_dir, today, cfg, pics, floor):
     return {"settings": dict((k, s[k]) for k in keep), "report_floor": floor, "items": items}
 
 
-def stock_section(data_dir):
+def _lower(a, b):
+    vals = [float(x) for x in (a, b) if x not in (None, "")]
+    return min(vals) if vals else None
+
+
+def stock_section(data_dir, budget=None, bcfg=None):
     stock = read_json(os.path.join(data_dir, "stock.json"), {}) or {}
     watch = read_json(os.path.join(data_dir, "watch.json"), {}) or {}
+    drops = dict((d.get("id"), d) for d in (read_json(os.path.join(data_dir, "drops.json"), {}) or {}).get("drops", []))
     maxes = dict((w.get("url"), w.get("max_price")) for w in watch.get("items", []))
     seen, items = set(), []
     for r in stock.get("results", []):
@@ -230,10 +244,15 @@ def stock_section(data_dir):
             items.append({"store": w.get("store", ""), "name": w.get("name", ""), "drop_id": w.get("drop_id", ""),
                           "status": "not_checked", "price": None, "max_price": w.get("max_price"),
                           "url": w.get("url", ""), "checked_at": "", "via": "", "note": ""})
+    for it in items:                      # the price rule for its type: the lower of the two maxes wins
+        d = drops.get(it["drop_id"]) or {}
+        it["ptype"] = budget.product_type({"product": d.get("product"), "name": it["name"]}) if budget else "other"
+        it["type_max"] = budget.price_rule(bcfg, it["ptype"])[0] if budget else None
+        it["effective_max"] = _lower(it["max_price"], it["type_max"])
     return {"checked": stock.get("checked", ""), "items": items}
 
 
-def drops_section(data_dir, today):
+def drops_section(data_dir, today, budget=None, bcfg=None):
     doc = read_json(os.path.join(data_dir, "drops.json"), {}) or {}
     out = []
     for d in doc.get("drops", []):
@@ -245,6 +264,12 @@ def drops_section(data_dir, today):
                     "release": d.get("release", ""), "days": days, "score": d.get("score"),
                     "worth_it": bool(d.get("worth_it")), "confirmed": bool(d.get("confirmed")),
                     "msrp": d.get("msrp"), "source": d.get("source", ""), "why": d.get("why") or []})
+        x = out[-1]
+        x["ptype"] = budget.product_type({"product": d.get("product"), "item_id": "sealed/%s" % d.get("id", ""),
+                                          "name": x["name"]}) if budget else "other"
+        x["type_max"] = budget.price_rule(bcfg, x["ptype"])[0] if budget else None
+        x["over_max"] = bool(x["type_max"] is not None and x["msrp"] not in (None, "")
+                             and float(x["msrp"]) > x["type_max"] + 0.005)
     out.sort(key=lambda d: (d["days"] is None or d["days"] < 0, d["release"]))
     return {"updated": doc.get("updated", ""), "drops": out}
 
@@ -285,16 +310,19 @@ def collect(data_dir, today, now=None):
     bud = budget.summary(bcfg, ledger, today)
     bud["rules"] = dict((k, bcfg["budget"].get(k)) for k in ("monthly_limit", "per_item_max", "max_qty_per_product",
                                                              "reserve", "sales_tax_pct", "allow_preorders", "blocked"))
+    bud["rules"]["max_price_by_type"] = dict((t, budget.price_rule(bcfg, t)[0]) for t in budget.PRICE_TYPES)
     bud["recent"] = sorted(ledger, key=lambda r: str(r.get("date", "")), reverse=True)[:8]
     now = now or datetime.datetime.now().astimezone()
     return {"built_at": now.isoformat(timespec="seconds"), "today": today.isoformat(),
             "binder": b, "movers": movers_section(b["rows"], today),
-            "resale": resale_section(resale, data_dir, today, cfg, pics, floor), "stock": stock_section(data_dir),
-            "drops": drops_section(data_dir, today), "budget": bud, "orders": orders_section(data_dir),
-            "listings": listings_section(data_dir)}
+            "resale": resale_section(resale, data_dir, today, cfg, pics, floor), "stock": stock_section(data_dir, budget, bcfg),
+            "drops": drops_section(data_dir, today, budget, bcfg), "budget": bud, "orders": orders_section(data_dir),
+            "listings": listings_section(data_dir), "settings": settings_current(data_dir)}
 
 
-def render(data):
+def render(data, edit=None):
+    """The page. `edit` ({"token": ...}) only in the copy the helper serves, never in the file."""
+    data = dict(data, edit=edit)
     with open(os.path.join(HERE, "template.html"), encoding="utf-8") as fh:
         page = fh.read()
     blob = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
@@ -315,6 +343,262 @@ def build(data_dir, out=None, today=None):
         fh.write(page)
     os.replace(tmp, out)
     return out, data
+
+
+# ---------------------------------------------------------------- settings (the Settings tab)
+#
+# settings_current(data_dir) -> {"config": {path: value}, "set": [...], "watch": [...], "base": hash}
+# settings_validate(changes) -> (clean, errors)
+# settings_save(data_dir, changes, base) -> settings_current() after the save
+# changes = {"config": {"budget.max_price_by_type.etb": 55, ...}, "watch": {url: max price or None}}
+# A save checks every value, refuses it when either file changed since `base` (a hash of
+# config.json and watch.json as the page read them), merges only the changed values (other keys
+# are kept), copies each old file to <name>.bak and replaces it in one step. Nothing else is written.
+
+SETTINGS_TYPES = ("booster-box", "etb", "bundle", "tin", "blister")
+
+# (path in config.json, kind, extra). Kinds: price (> 0), money (>= 0), pct (0-100), pct+ (> 0, <= 100),
+# gain (0-1000), count (whole, >= 1), count0 (whole, >= 0), score (whole, 0-100), bool, choice, list.
+SETTINGS_FIELDS = [("budget.max_price_by_type." + t, "price", None) for t in SETTINGS_TYPES] + [
+    ("budget.per_item_max", "price", None),
+    ("budget.monthly_limit", "money", None),
+    ("budget.reserve", "money", None),
+    ("budget.max_qty_per_product", "count", None),
+    ("budget.sales_tax_pct", "pct", None),
+    ("budget.allow_preorders", "bool", None),
+    ("budget.blocked", "list", None),
+    ("resale.min_gain_pct", "gain", None),
+    ("resale.trail_pct", "pct+", None),
+    ("resale.min_points", "count", None),
+    ("resale.max_hold_days", "count", None),
+    ("resale.marketplace", "choice", ("ebay", "tcgplayer")),
+    ("pokehub.sell_signal_floor", "money", None),
+    ("scout.worth_it_score", "score", None),
+    ("scout.horizon_days", "count", None),
+    ("stores.check_every_minutes", "count", None),
+    ("stores.min_minutes_between_checks", "count", None),
+    ("snipe.arrive_minutes_early", "count0", None),
+    ("snipe.refresh_seconds", "count", None),
+    ("ship.handling_days", "count0", None),
+    ("grade.grader", "choice", ("PSA", "CGC")),
+]
+SETTINGS_KIND = dict((f[0], (f[1], f[2])) for f in SETTINGS_FIELDS)
+
+
+class SettingsConflict(Exception):
+    pass
+
+
+class SettingsInvalid(Exception):
+    def __init__(self, errors):
+        Exception.__init__(self, "some settings are not valid")
+        self.errors = errors
+
+
+def _s_budget():
+    return _load("budget", os.path.join("card-budget", "budget.py"))
+
+
+def _s_raw(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return b""
+
+
+def _s_paths(data_dir):
+    return os.path.join(data_dir, "config.json"), os.path.join(data_dir, "watch.json")
+
+
+def settings_base(data_dir):
+    cpath, wpath = _s_paths(data_dir)
+    return hashlib.sha256(_s_raw(cpath) + b"\0" + _s_raw(wpath)).hexdigest()
+
+
+def _s_get(doc, path):
+    cur = doc
+    for k in path.split("."):
+        if not isinstance(cur, dict) or k not in cur:
+            return None, False
+        cur = cur[k]
+    return cur, True
+
+
+def _s_set(doc, path, value):
+    keys = path.split(".")
+    cur = doc
+    for k in keys[:-1]:
+        if not isinstance(cur.get(k), dict):
+            cur[k] = {}
+        cur = cur[k]
+    cur[keys[-1]] = value
+
+
+def _s_watch_items(doc):
+    return doc if isinstance(doc, list) else (doc or {}).get("items", []) if isinstance(doc, dict) else []
+
+
+def _s_json(raw, default):
+    if not raw:
+        return default
+    return json.loads(raw.decode("utf-8-sig"))
+
+
+def settings_current(data_dir):
+    """Every setting's value as the skills see it (the defaults filled in), the watch list and the base."""
+    budget = _s_budget()
+    cpath, wpath = _s_paths(data_dir)
+    user = _s_json(_s_raw(cpath), {})
+    cfg = budget.load_config(data_dir)
+    vals, given = {}, []
+    for path, kind, _ in SETTINGS_FIELDS:
+        v, there = _s_get(user, path)
+        if there:
+            given.append(path)
+        if path.startswith("budget.max_price_by_type."):
+            v = budget.price_rule(cfg, path.rsplit(".", 1)[1])[0]
+        elif path == "pokehub.sell_signal_floor":
+            v = v if there else SELL_FLOOR_DEFAULT
+        else:
+            v = _s_get(cfg, path)[0]
+        if isinstance(v, float) and v == int(v) and kind not in ("bool",):
+            v = int(v)
+        vals[path] = copy.deepcopy(v)
+    seen, watch = set(), []
+    for w in _s_watch_items(_s_json(_s_raw(wpath), {})):
+        if isinstance(w, dict) and w.get("url") and w["url"] not in seen:
+            seen.add(w["url"])
+            watch.append({"url": w["url"], "store": w.get("store", ""), "name": w.get("name", ""),
+                          "drop_id": w.get("drop_id", ""), "max_price": w.get("max_price")})
+    return {"config": vals, "set": given, "watch": watch, "base": settings_base(data_dir)}
+
+
+def _s_number(v):
+    if isinstance(v, bool) or v is None:
+        raise ValueError
+    if isinstance(v, (int, float)):
+        x = float(v)
+    else:
+        x = float(str(v).replace("$", "").replace(",", "").replace("%", "").strip())
+    if x != x or x in (float("inf"), float("-inf")):
+        raise ValueError
+    return int(x) if x == int(x) else round(x, 2)
+
+
+def _s_check(kind, extra, v):
+    """(clean value, None) or (None, reason)."""
+    if kind == "bool":
+        return (v, None) if isinstance(v, bool) else (None, "must be on or off")
+    if kind == "choice":
+        hit = [c for c in extra if str(v).strip().lower() == c.lower()]
+        return (hit[0], None) if hit else (None, "must be one of " + ", ".join(extra))
+    if kind == "list":
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            return None, "must be a list of names or item ids"
+        out = []
+        for x in (" ".join(x.split()) for x in v):
+            if x and x.lower() not in [o.lower() for o in out]:
+                out.append(x[:120])
+        return (out, None) if len(out) <= 200 else (None, "at most 200 entries")
+    try:
+        x = _s_number(v)
+    except (TypeError, ValueError):
+        return None, "must be a number"
+    whole = kind in ("count", "count0", "score")
+    if whole and x != int(x):
+        return None, "must be a whole number"
+    if kind == "price":
+        return (x, None) if x > 0 else (None, "must be more than $0")
+    if kind == "money":
+        return (x, None) if x >= 0 else (None, "can't be negative")
+    if kind == "pct":
+        return (x, None) if 0 <= x <= 100 else (None, "must be from 0 to 100")
+    if kind == "pct+":
+        return (x, None) if 0 < x <= 100 else (None, "must be more than 0 and at most 100")
+    if kind == "gain":
+        return (x, None) if 0 <= x <= 1000 else (None, "must be from 0 to 1000")
+    if kind == "count":
+        return (int(x), None) if x >= 1 else (None, "must be 1 or more")
+    if kind == "count0":
+        return (int(x), None) if x >= 0 else (None, "can't be negative")
+    if kind == "score":
+        return (int(x), None) if 0 <= x <= 100 else (None, "must be from 0 to 100")
+    return None, "unknown setting"
+
+
+def settings_validate(changes):
+    """Check every changed value. Returns (clean, errors); errors is {} when all are good."""
+    clean, errors = {"config": {}, "watch": {}}, {}
+    conf = (changes or {}).get("config") or {}
+    watch = (changes or {}).get("watch") or {}
+    if not isinstance(conf, dict) or not isinstance(watch, dict):
+        return clean, {"config": {"_": "the settings_save was not in the expected shape"}}
+    for path, v in conf.items():
+        if path not in SETTINGS_KIND:
+            errors.setdefault("config", {})[path] = "not a setting PokeHub can change"
+            continue
+        val, why = _s_check(SETTINGS_KIND[path][0], SETTINGS_KIND[path][1], v)
+        if why:
+            errors.setdefault("config", {})[path] = why
+        else:
+            clean["config"][path] = val
+    for url, v in watch.items():
+        if v is None or v == "":
+            clean["watch"][url] = None
+            continue
+        val, why = _s_check("price", None, v)
+        if why:
+            errors.setdefault("watch", {})[url] = why
+        else:
+            clean["watch"][url] = val
+    return clean, errors
+
+
+def _s_write(path, doc):
+    """Keep the old file as <path>.bak, then replace it in one step."""
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".pokehub-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(doc, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.path.isfile(path):
+            shutil.copy2(path, path + ".bak")
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def settings_save(data_dir, changes, base):
+    """Validate, check `base`, merge and write. Raises SettingsConflict or SettingsInvalid."""
+    clean, errors = settings_validate(changes)
+    cpath, wpath = _s_paths(data_dir)
+    craw, wraw = _s_raw(cpath), _s_raw(wpath)
+    if hashlib.sha256(craw + b"\0" + wraw).hexdigest() != base:
+        raise SettingsConflict("your settings changed since this page loaded")
+    wdoc = _s_json(wraw, {"items": []})
+    urls = set(w.get("url") for w in _s_watch_items(wdoc) if isinstance(w, dict))
+    for url in clean["watch"]:
+        if url not in urls:
+            errors.setdefault("watch", {})[url] = "not on your watch list"
+    if errors:
+        raise SettingsInvalid(errors)
+    if clean["config"]:
+        cdoc = _s_json(craw, {})
+        for path, v in clean["config"].items():
+            _s_set(cdoc, path, v)
+        _s_write(cpath, cdoc)
+    if clean["watch"]:
+        for w in _s_watch_items(wdoc):
+            if isinstance(w, dict) and w.get("url") in clean["watch"]:
+                w["max_price"] = clean["watch"][w["url"]]
+        _s_write(wpath, wdoc)
+    return settings_current(data_dir)
 
 
 # ---------------------------------------------------------------- the app
@@ -343,7 +627,7 @@ def find_browser():
 
 
 def open_window(page):
-    url = pathlib.Path(os.path.abspath(page)).as_uri()
+    url = page if page.startswith("http://") else pathlib.Path(os.path.abspath(page)).as_uri()
     argv = find_browser()
     if argv:
         flags = NO_WINDOW if sys.platform == "win32" else 0
@@ -365,9 +649,198 @@ def tell(text):
     sys.stderr.write(text + "\n") if sys.stderr else None
 
 
+# ---------------------------------------------------------------- the helper (Settings saves)
+#
+# `serve` runs while the app window is open: a server on 127.0.0.1 only, on a free port, that
+# hands out the page with a new random token and saves settings sent back with that token.
+# Every request must name 127.0.0.1:PORT as its Host (no DNS-rebinding trick), every POST must
+# carry the token and come from no Origin or from the page itself, and a body is at most 64 KB.
+# It stops 90 s after the page's last ping (the window closed) and after 12 hours in any case.
+
+SERVE_IDLE = 90.0
+SERVE_MAX = 12 * 3600.0
+MAX_BODY = 65536
+
+
+class _Hub(http.server.BaseHTTPRequestHandler):
+    server_version = "PokeHub"
+    sys_version = ""
+
+    def log_message(self, *args):                         # quiet: pythonw has no console
+        pass
+
+    def _send(self, code, body=b"", ctype="application/json; charset=utf-8"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        if body and self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _here(self):
+        return "127.0.0.1:%d" % self.server.server_address[1]
+
+    def _host_ok(self):
+        return self.headers.get("Host", "") == self._here()
+
+    def _post_ok(self):
+        origin = self.headers.get("Origin")
+        token = self.headers.get("X-PokeHub-Token", "")
+        return (self._host_ok() and origin in (None, "http://" + self._here())
+                and hmac.compare_digest(token.encode("utf-8"), self.server.hub["token"].encode("utf-8")))
+
+    def do_GET(self):
+        hub = self.server.hub
+        hub["last"] = time.monotonic()
+        if not self._host_ok():
+            return self._send(403, {"error": "forbidden"})
+        if self.path.split("?", 1)[0] not in ("/", "/index.html"):
+            return self._send(404, {"error": "not found"})
+        try:
+            _, data = build(hub["dir"], hub["out"])
+            page = render(data, edit={"token": hub["token"]})
+        except Exception as e:                            # show why, rather than a blank window
+            return self._send(500, ("<!doctype html><meta charset=utf-8><title>PokeHub</title><p>PokeHub couldn't be "
+                                    "built: %s</p>" % str(e).replace("<", "&lt;")).encode("utf-8"),
+                              "text/html; charset=utf-8")
+        self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+    def do_POST(self):
+        hub = self.server.hub
+        if not self._post_ok():
+            return self._send(403, {"error": "forbidden"})
+        hub["last"] = time.monotonic()
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = -1
+        if size < 0 or size > MAX_BODY:
+            self.close_connection = True
+            return self._send(413, {"error": "too big"})
+        raw = self.rfile.read(size) if size else b""
+        path = self.path.split("?", 1)[0]
+        if path == "/api/ping":
+            return self._send(204)
+        if path != "/api/settings":
+            return self._send(404, {"error": "not found"})
+        try:
+            req = json.loads(raw.decode("utf-8"))
+            if not isinstance(req, dict):
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            return self._send(400, {"error": "the save was not valid JSON"})
+        with hub["lock"]:
+            try:
+                cur = settings_save(hub["dir"], {"config": req.get("config") or {}, "watch": req.get("watch") or {}},
+                                    str(req.get("base") or ""))
+            except SettingsConflict:
+                return self._send(409, {"conflict": True, "error": "Your settings changed since this page loaded: "
+                                                                    "reload to see them."})
+            except SettingsInvalid as e:
+                return self._send(400, {"errors": e.errors})
+            try:
+                build(hub["dir"], hub["out"])
+            except Exception:                             # saved; the file copy catches up on the next build
+                pass
+        _log(hub["dir"], "settings saved: %s" % ", ".join(sorted(list((req.get("config") or {}).keys()) +
+                                                                   ["max price of a store page"] * bool(req.get("watch")))))
+        self._send(200, {"ok": True, "settings": cur})
+
+
+def make_server(data_dir, out=None, idle=SERVE_IDLE, max_age=SERVE_MAX):
+    """A helper bound to 127.0.0.1 on a free port, not yet serving. Returns (server, token)."""
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Hub)
+    httpd.daemon_threads = True
+    token = secrets.token_urlsafe(32)
+    now = time.monotonic()
+    httpd.hub = {"dir": data_dir, "out": out or default_out(data_dir), "token": token, "lock": threading.Lock(),
+                 "last": now, "started": now, "idle": idle, "max": max_age}
+    return httpd, token
+
+
+def run_until_idle(httpd, tick=1.0):
+    """Serve until the page stops pinging (or the hard stop). Returns "idle" or "max"."""
+    t = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": min(0.5, tick)}, daemon=True)
+    t.start()
+    hub = httpd.hub
+    try:
+        while True:
+            time.sleep(tick)
+            now = time.monotonic()
+            if now - hub["started"] > hub["max"]:
+                return "max"
+            if now - hub["last"] > hub["idle"]:
+                return "idle"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def _log(data_dir, line, keep=200):
+    """One line in cards/state/pokehub-app.log, keeping the last `keep` lines."""
+    try:
+        path = os.path.join(data_dir, "state", "pokehub-app.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        old = []
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                old = fh.read().splitlines()[-(keep - 1):]
+        with open(path, "w", encoding="utf-8") as fh:
+            lines = old + ["%s  %s" % (datetime.datetime.now().isoformat(timespec="seconds"), line)]
+            fh.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
+
+
+def cmd_serve(data_dir, out=None, ready=None):
+    httpd, _ = make_server(data_dir, out)
+    url = "http://%s:%d/" % httpd.server_address
+    where = open_window(url)
+    if ready:
+        with open(ready, "w", encoding="utf-8") as fh:
+            fh.write(url)
+    _log(data_dir, "helper on %s, opened with %s" % (url, where))
+    _log(data_dir, "helper stopped (%s)" % run_until_idle(httpd))
+    return 0
+
+
+def spawn_serve(data_dir, out=None, wait=8.0):
+    """Start `serve` in the background, detached from this process. True once it has opened its window."""
+    os.makedirs(os.path.join(data_dir, "state"), exist_ok=True)
+    ready = os.path.join(data_dir, "state", "pokehub-ready-%s" % secrets.token_hex(6))
+    py = sys.executable
+    kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+    if sys.platform == "win32":
+        w = os.path.join(os.path.dirname(py), "pythonw.exe")
+        py = w if os.path.isfile(w) else py
+        kw["creationflags"] = 0x00000008 | 0x00000200 | NO_WINDOW   # detached, own group, no console
+    else:
+        kw["start_new_session"] = True
+    argv = [py, "-I", "-X", "utf8", os.path.abspath(__file__), "serve", "--dir", os.path.abspath(data_dir),
+            "--ready", ready] + (["--out", os.path.abspath(out)] if out else [])
+    try:
+        subprocess.Popen(argv, **kw)
+    except OSError:
+        return False
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        if os.path.isfile(ready):
+            try:
+                os.remove(ready)
+            except OSError:
+                pass
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def cmd_open(data_dir, out=None):
     out = out or default_out(data_dir)
-    log = os.path.join(data_dir, "state", "pokehub-app.log")
     try:
         _, data = build(data_dir, out)
         note = "rebuilt: %d priced rows, value %.2f" % (data["binder"]["totals"]["rows"], data["binder"]["totals"]["value"])
@@ -375,18 +848,14 @@ def cmd_open(data_dir, out=None):
     except Exception as e:                               # keep the last page rather than nothing
         note, ok = "%s: %s" % (type(e).__name__, e), False
     if os.path.isfile(out):
-        where = open_window(out)
+        # the helper serves the page so Settings can save; without it, the file opens read-only
+        where = "the helper" if ok and spawn_serve(data_dir, out) else open_window(out)
         if not ok:
             tell("Couldn't refresh PokeHub, so this is the last version it built.\n\n" + note[-600:])
     else:
         where = "nothing"
         tell("PokeHub couldn't be built:\n\n" + note[-600:])
-    try:
-        os.makedirs(os.path.dirname(log), exist_ok=True)
-        with open(log, "w", encoding="utf-8") as fh:
-            fh.write("%s  %s  opened with %s\n" % (datetime.datetime.now().isoformat(timespec="seconds"), note, where))
-    except OSError:
-        pass
+    _log(data_dir, "%s  opened with %s" % (note, where))
     return 0 if ok else 1
 
 
@@ -467,11 +936,14 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
     for name, help_ in (("build", "write pokehub.html from cards/ (no network)"),
                         ("open", "build, then open the page in its own window"),
+                        ("serve", "the helper the app runs so Settings can save (open starts it)"),
                         ("install", "add the PokeHub app to this computer"),
                         ("uninstall", "remove that app")):
         p = sub.add_parser(name, help=help_)
         p.add_argument("--dir", default="cards", help="the data folder (default cards)")
-        if name in ("build", "open"):
+        if name == "serve":
+            p.add_argument("--ready", help=argparse.SUPPRESS)
+        if name in ("build", "open", "serve"):
             p.add_argument("--out", help="where to write the page (default: pokehub.html next to the data folder)")
         if name == "build":
             p.add_argument("--today", help="YYYY-MM-DD (default: today)")
@@ -496,6 +968,8 @@ def main(argv=None):
             return 0
         if a.cmd == "open":
             return cmd_open(a.dir, a.out)
+        if a.cmd == "serve":
+            return cmd_serve(a.dir, a.out, a.ready)
         if not os.path.isfile(os.path.join(a.dir, "collection.csv")) and a.cmd == "install":
             raise DashError("no %s: run install from the folder that holds cards/, or pass --dir"
                             % os.path.join(a.dir, "collection.csv"))

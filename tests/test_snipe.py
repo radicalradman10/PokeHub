@@ -101,6 +101,21 @@ class Plan(Base):
         self.assertEqual(self.run_cli(PLAN)[0], 1)
         self.assertIn("max price", self.order()["problems"][0])
 
+    def test_plan_blocks_over_the_type_rule(self):
+        with open(os.path.join(self.d, "drops.json"), "w", encoding="utf-8") as fh:
+            json.dump({"drops": [{"id": "ff-special", "name": "Flowing Fists Special Box", "product": "etb",
+                                  "msrp": 59.99, "release": "2027-01-29", "signals": {}}]}, fh)
+        with open(os.path.join(self.d, "config.json"), encoding="utf-8") as fh:
+            c = json.load(fh)
+        c["budget"]["max_price_by_type"] = {"etb": 55}
+        with open(os.path.join(self.d, "config.json"), "w", encoding="utf-8") as fh:
+            json.dump(c, fh)
+        code, out, _ = self.run_cli(["plan", "--drop", "ff-special", "--store", "A", "--url", "https://a.example/",
+                                     "--qty", "1", "--at", AT, "--now", TODAY_NOW])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.order()["product"], "etb")
+        self.assertIn("price rule: $59.99 each is over your ETB max of $55.00", out)
+
     def test_other_planned_orders_count_against_the_month(self):
         self.run_cli(["plan", "--name", "Booster Box", "--store", "A", "--url", "https://a.example/", "--qty", "1",
                       "--price", "250", "--at", AT, "--now", TODAY_NOW])

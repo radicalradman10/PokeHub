@@ -3,6 +3,7 @@
   "budget": {
     "monthly_limit": 300,
     "per_item_max": 200,
+    "max_price_by_type": {"booster-box": 200, "etb": 200, "bundle": 200, "tin": 200, "blister": 200},
     "max_qty_per_product": 2,
     "reserve": 0,
     "sales_tax_pct": 8.0,

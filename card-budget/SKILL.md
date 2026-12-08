@@ -24,6 +24,7 @@ for that order: it is not shown to the user for a yes and nothing is bought.
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "Pokémon Day 2027 Collection" --qty 2 --price 14.99
 python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "..." --item-id sealed/x --qty 1 --price 59.99 --preorder
+python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "Flowing Fists Elite Trainer Box" --product etb --price 64.99
 python3 "${CLAUDE_SKILL_DIR}/budget.py" log buy --name "..." --item-id sealed/x --qty 2 --price 14.99 --amount 32.38 --store "Pokémon Center"
 python3 "${CLAUDE_SKILL_DIR}/budget.py" log sell --name "..." --item-id sealed/x --qty 1 --price 45 --store eBay
 python3 "${CLAUDE_SKILL_DIR}/budget.py" log fee --name "eBay fees" --amount 6.12
@@ -51,6 +52,10 @@ plain words. Only money they can afford to lose.
 
 - **monthly_limit**: the most they spend in one calendar month (default 300).
 - **per_item_max**: the most they pay for one unit, before tax (default 200).
+- **max_price_by_type** (price rules): the most they pay for one unit, before
+  tax, of each product type: booster box, ETB, bundle, tin, blister. Anything
+  else (collections, packs, singles) uses `per_item_max`, and so does a type
+  left out. Over its rule, a product is never proposed, planned or bought.
 - **max_qty_per_product**: the most units of one product in a month (default 2).
 - **reserve**: dollars of the monthly limit they always keep back (default 0).
 - **sales_tax_pct**: their local sales tax rate (default 8). It is only an
@@ -59,6 +64,7 @@ plain words. Only money they can afford to lose.
 - **blocked**: products they never buy, by item id (`sealed/...`) or by name
   ("booster box" blocks every name that contains "booster box").
 
+The user can also change every rule in PokeHub's Settings tab.
 A key the user leaves out uses the default, and the tool prints
 "Defaults used for: ..." so they can see it. Never change a limit yourself.
 
@@ -72,7 +78,7 @@ python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "..." --item-id sealed/... 
 | --- | --- |
 | monthly limit | what this month already spent (buys minus refunds) plus this total is over `monthly_limit` |
 | reserve | the buy would leave less than `reserve` of the month's limit |
-| per item | the price of one unit, before tax, is over `per_item_max` |
+| price rule | the price of one unit, before tax, is over its type's rule in `max_price_by_type`, else over `per_item_max`. The type is `--product`, else the item id (`sealed/...-etb`), else the name ("Elite Trainer Box", "Booster Box", "Bundle", "Tin", "Blister") |
 | quantity | this quantity plus the same product bought this month is over `max_qty_per_product` |
 | pre-order | it is a pre-order and `allow_preorders` is false |
 | blocked | the item id or name is on the `blocked` list |

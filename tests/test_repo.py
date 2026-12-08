@@ -93,7 +93,8 @@ class Repo(unittest.TestCase):
                   "calendar", "dataclasses", "enum", "glob", "uuid", "socket", "ssl", "http", "locale",
                   "operator", "bisect", "contextlib", "traceback", "warnings", "xml", "base64", "struct",
                   "difflib", "fnmatch", "numbers",
-                  "subprocess", "webbrowser", "ctypes"}   # pokehub opens a window and adds an app
+                  "subprocess", "webbrowser", "ctypes",   # pokehub opens a window and adds an app
+                  "hmac", "secrets", "threading"}         # and runs a helper so Settings can save
         for s, path in tools():
             with open(path, encoding="utf-8") as fh:
                 tree = ast.parse(fh.read(), path)

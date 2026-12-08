@@ -185,6 +185,45 @@ details.numbers summary { cursor: pointer; color: var(--ink-2); font-size: 12.5p
 /* iPad landscape and small laptop windows: drop the least needed columns */
 @media (max-width: 1100px) { .c-lg { display: none; } }
 @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gallery { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* settings: fields, switches, the save bar */
+[hidden] { display: none !important; }
+.sgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin-top: 12px; }
+.fields.f3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field.span2 { grid-column: 1 / -1; }
+.flabel { font-size: 13px; font-weight: 560; color: var(--ink-2); }
+.inbox { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 11px; border: 1px solid var(--axis); border-radius: 10px; background: var(--surface); }
+.inbox:focus-within { border-color: var(--series); box-shadow: 0 0 0 1px var(--series); }
+.inbox input, .inbox textarea { flex: 1 1 auto; min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; padding: 8px 0; -webkit-appearance: none; appearance: none; }
+.inbox input { font-variant-numeric: tabular-nums; }
+.inbox textarea { min-height: 84px; resize: vertical; line-height: 1.4; }
+.inbox .unit { color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+.inbox input:disabled, .inbox textarea:disabled { color: var(--ink-2); -webkit-text-fill-color: var(--ink-2); opacity: 1; }
+.field.bad .inbox, .prow.bad .inbox { border-color: var(--critical); box-shadow: 0 0 0 1px var(--critical); }
+.ferr { color: var(--critical); font-size: 12.5px; }
+.switch { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.switch:disabled { cursor: default; color: var(--ink-2); }
+.switch .knob { position: relative; flex: none; width: 40px; height: 24px; border-radius: 999px; background: var(--axis); transition: background .15s; }
+.switch .knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.25); transition: transform .15s; }
+.switch[aria-checked="true"] .knob { background: var(--series); }
+.switch[aria-checked="true"] .knob::after { transform: translateX(16px); }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg .fbtn[aria-checked="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.seg .fbtn:disabled { cursor: default; }
+.prow { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 6px 14px; align-items: center; padding: 10px 0; }
+.prow + .prow { border-top: 1px solid var(--grid); }
+.prow .ferr { grid-column: 1 / -1; text-align: right; }
+.savebar { position: -webkit-sticky; position: sticky; bottom: 0; z-index: 6; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding: 12px 16px; padding-bottom: max(12px, env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 -6px 24px rgba(0,0,0,0.08); }
+.savebar .msg { flex: 1 1 200px; font-size: 14px; }
+.btn { border: 1px solid var(--border); background: var(--surface); color: var(--ink); border-radius: 10px; min-height: 36px; padding: 7px 16px; font: inherit; font-weight: 560; cursor: pointer; }
+.btn.primary { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.snote { margin: 10px 2px 0; font-size: 14px; }
+@media (max-width: 1100px) { .fields.f3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .sgrid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .prow { grid-template-columns: minmax(0, 1fr) 118px; } .savebar { padding: 10px 12px; } }
+@media (max-width: 360px) { .fields, .fields.f3 { grid-template-columns: minmax(0, 1fr); } }
 /* iPad portrait (744-1032 pt) */
 @media (max-width: 900px) {
   .grid2, .grid3 { grid-template-columns: minmax(0, 1fr); }
@@ -217,12 +256,14 @@ details.numbers summary { cursor: pointer; color: var(--ink-2); font-size: 12.5p
   nav.jump a { min-height: 44px; }
   .fbtn { min-height: 40px; padding: 8px 14px; }
   .search { font-size: 16px; min-height: 44px; }
+  .inbox { min-height: 44px; } .inbox input, .inbox textarea { font-size: 16px; }
+  .btn, .switch, .seg .fbtn { min-height: 44px; }
   .info { width: 28px; height: 28px; }
   .alerts a.go { padding: 10px 0; }
   details summary { padding: 6px 0; }
 }
 @media print {
-  nav.jump, .info { display: none; }
+  nav.jump, .info, .savebar { display: none; }
   section.tab-off { display: block; }
   .card { break-inside: avoid; }
   .c-lg, .c-md, .c-sm { display: table-cell; } .fold-md, .fold-sm { display: none; }
@@ -237,7 +278,7 @@ details.numbers summary { cursor: pointer; color: var(--ink-2); font-size: 12.5p
   </header>
   <nav class="jump" aria-label="Sections">
     <a href="#overview">Overview</a><a href="#collection">Collection</a><a href="#stock">Stock</a>
-    <a href="#drops">Drops</a><a href="#resale">Sell signals</a><a href="#budget">Budget</a><a href="#help">How it works</a>
+    <a href="#drops">Drops</a><a href="#resale">Sell signals</a><a href="#budget">Budget</a><a href="#settings">Settings</a><a href="#help">How it works</a>
   </nav>
   <main id="app"></main>
 </div>
@@ -354,7 +395,8 @@ const D = /*__DATA__*/null;
     .concat(B.unpriced.map(r => Object.assign({ priced: false, price: null, value: null, gain: null, hist: [] }, r)))
     .concat(B.sold.map(r => Object.assign({ priced: false, isSold: true, price: null, value: null, hist: [] }, r)));
   const stockOpen = s => s.status === "in_stock" || s.status === "preorder";
-  const overMax = s => s.max_price != null && s.price != null && s.price > s.max_price + 0.005;
+  const maxOf = s => s.effective_max != null ? s.effective_max : s.max_price;     // the page's max or the type's price rule, the lower
+  const overMax = s => maxOf(s) != null && s.price != null && s.price > maxOf(s) + 0.005;
   const floorUsd = D.resale.report_floor;
   const RS = D.resale.settings;
   // the sell rule needs RS.min_points daily prices; until a card has them, no signal can fire
@@ -374,13 +416,13 @@ const D = /*__DATA__*/null;
 
   // ---------- overview ----------
   // the same window card-resale weekly uses: worth it, and releasing between today and the horizon
-  const buyable = d => d.worth_it && d.days != null && d.days >= 0 && d.days <= RS.horizon_days;
+  const buyable = d => d.worth_it && !d.over_max && d.days != null && d.days >= 0 && d.days <= RS.horizon_days;
   // act: something you can do now. fyi: worth knowing, nothing to do.
   function attention() {
     const act = [], fyi = [];
     for (const s of D.stock.items) if (stockOpen(s) && !overMax(s))
       act.push({ kind: "good", title: (s.status === "in_stock" ? "In stock" : "Pre-order open") + " at " + s.store,
-        body: s.name + " · " + money(s.price) + (s.max_price != null ? " (your max " + money(s.max_price) + ")" : ""), href: s.url, link: "Open store page", ext: true });
+        body: s.name + " · " + money(s.price) + (maxOf(s) != null ? " (your max " + money(maxOf(s)) + ")" : ""), href: s.url, link: "Open store page", ext: true });
     for (const d of D.drops.drops) if (buyable(d))
       act.push({ kind: "good", glyph: "★", title: "Worth buying: " + d.name, body: "Releases " + day(d.release) + " · score " + d.score, href: "#drops", link: "See drops" });
     for (const r of D.resale.items) {
@@ -390,7 +432,7 @@ const D = /*__DATA__*/null;
     }
     if (T.stale_rows) act.push({ kind: "warn", title: plural(T.stale_rows, "price") + " over 14 days old", body: "Tell Claude “update my card prices”", href: "#collection", link: "See them", filter: "stale" });
     const om = D.stock.items.filter(s => stockOpen(s) && overMax(s));
-    if (om.length) fyi.push({ title: plural(om.length, "page") + " open above your max price", body: om.map(s => s.store + " " + money(s.price) + " (max " + money(s.max_price) + ")").join(" · "), href: "#stock", link: "See stock" });
+    if (om.length) fyi.push({ title: plural(om.length, "page") + " open above your max price", body: om.map(s => s.store + " " + money(s.price) + " (max " + money(maxOf(s)) + ")").join(" · "), href: "#stock", link: "See stock" });
     if (T.unpriced_rows) fyi.push({ title: plural(T.unpriced_rows, "item") + " without a price", body: money(T.unpriced_cost) + " paid, left out of the totals", href: "#collection", link: "See them", filter: "unpriced" });
     return { act, fyi };
   }
@@ -673,10 +715,10 @@ const D = /*__DATA__*/null;
       const link = s.url ? el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: "Open ↗" }) : null;
       tb.append(el("tr", null, el("td", { class: "nm c-sm", text: s.store }),
         el("td", null, el("div", { text: s.name }),
-          el("div", { class: "meta fold-sm" }, [s.store, s.max_price != null ? "max " + money(s.max_price) : ""].filter(Boolean).join(" · "), link ? [" · ", link.cloneNode(true)] : null),
+          el("div", { class: "meta fold-sm" }, [s.store, maxOf(s) != null ? "max " + money(maxOf(s)) : ""].filter(Boolean).join(" · "), link ? [" · ", link.cloneNode(true)] : null),
           el("div", { class: "meta fold-md", text: when(s.checked_at) })),
         el("td", null, stockChip(s), s.note ? el("div", { class: "meta", text: s.note }) : null),
-        el("td", { class: "num", text: money(s.price) }), el("td", { class: "num c-sm", text: money(s.max_price) }),
+        el("td", { class: "num", text: money(s.price) }), el("td", { class: "num c-sm", text: money(maxOf(s)) }),
         el("td", { class: "meta c-md", text: when(s.checked_at) + (s.via ? " · " + s.via : "") }),
         el("td", { class: "nowrap c-sm" }, link)));
     }
@@ -687,10 +729,12 @@ const D = /*__DATA__*/null;
   }
 
   // ---------- drops ----------
+  const TYPE_LABEL = { "booster-box": "booster box", "etb": "ETB", "bundle": "bundle", "tin": "tin", "blister": "blister", "other": "everything else" };
   const PRODUCT = { "etb": "Elite Trainer Box", "booster-box": "Booster box", "bundle": "Booster bundle", "collection": "Collection", "tin": "Tin", "blister": "Blister", "other": "Other" };
   function drops() {
     const bar = RS.worth_it_score;
-    const status = d => buyable(d) ? chip("good", "Worth it", "★") : d.days != null && d.days < 0 ? chip("neutral", "Released") : null;
+    const status = d => d.days != null && d.days < 0 ? chip("neutral", "Released")
+      : d.over_max ? Object.assign(chip("neutral", "Over your max"), { title: "MSRP " + money(d.msrp) + " is over your " + (TYPE_LABEL[d.ptype] || "everything else") + " price rule of " + money(d.type_max) }) : buyable(d) ? chip("good", "Worth it", "★") : null;
     const anyStatus = D.drops.drops.some(d => status(d));
     const H = [["Release", "c-sm"], ["Product"], ["Type", "c-md"], ["Score"]].concat(anyStatus ? [["", "c-sm"]] : []).concat([["Source", "c-sm"]]);
     const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, H.map(([h, c]) => cls(el("th", { text: h }), c)))));
@@ -773,10 +817,15 @@ const D = /*__DATA__*/null;
       el("div", { class: "tile" }, el("div", { class: "big", text: money(b.remaining) }), el("div", { class: "small", text: "left of " + money(b.monthly_limit) })),
       el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": b.monthly_limit, "aria-valuenow": b.spent_this_month, "aria-label": "Spent this month" }, el("span", { style: "width:" + spentPct + "%" })),
       el("div", { class: "small muted", text: money(b.spent_this_month) + " spent · tax included" + (b.reserve ? " · keep back " + money(b.reserve) : "") }));
-    const rules = el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: "Your rules" })),
+    const mp = r.max_price_by_type || {}, PT = ["booster-box", "etb", "bundle", "tin", "blister"];
+    const each = PT.map(t => mp[t] != null ? mp[t] : r.per_item_max).concat([r.per_item_max]);
+    const rules = el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: "Your rules" }), el("a", { class: "meta", href: "#settings", text: "Change in Settings →" })),
       el("dl", { class: "kv" },
         el("dt", { text: "Monthly limit" }), el("dd", { text: money(r.monthly_limit) }),
-        el("dt", { text: "Most per item" }), el("dd", { text: money(r.per_item_max) + " before tax" }),
+        // only the types whose rule differs from "everything else" are named
+        el("dt", { text: "Most each" }), el("dd", { text: PT.some((t, i) => each[i] !== r.per_item_max)
+          ? PT.filter((t, i) => each[i] !== r.per_item_max).map(t => TYPE_LABEL[t] + " " + moneyShort(each[PT.indexOf(t)], each[PT.indexOf(t)] % 1 === 0)).concat([TYPE_LABEL.other + " " + moneyShort(r.per_item_max, r.per_item_max % 1 === 0)]).join(" · ")
+          : moneyShort(r.per_item_max, r.per_item_max % 1 === 0) + " before tax, every type" }),
         el("dt", { text: "Most of one product" }), el("dd", { text: r.max_qty_per_product + " a month" }),
         el("dt", { text: "Keep back" }), el("dd", { text: money(r.reserve) }),
         el("dt", { text: "Sales tax" }), el("dd", { text: r.sales_tax_pct + "%" }),
@@ -788,7 +837,7 @@ const D = /*__DATA__*/null;
         el("dt", { text: "Fees" }), el("dd", { text: money(b.fees) }), el("dt", { text: "Shipping" }), el("dd", { text: money(b.shipping) }),
         el("dt", { text: "Profit on what sold" }), el("dd", null, deltaNode(b.profit_on_sold, true)), el("dt", { text: "Net cash" }), el("dd", null, deltaNode(b.net_cash, true))),
       b.rows ? null : el("p", { class: "note", style: "margin:12px 0 0", text: "Nothing logged yet." }));
-    const s = section("budget", "Budget", el("span", null, "card-budget checks every buy against your rules, and only you change them. Spent is buys minus refunds, tax included. “To date” comes from cards/ledger.csv: cards you still hold count as neither profit nor loss. Buys through card-snipe and sales through card-resale are logged for you."),
+    const s = section("budget", "Budget", el("span", null, "card-budget checks every buy against your rules, and only you change them (in Settings). Spent is buys minus refunds, tax included. “To date” comes from cards/ledger.csv: cards you still hold count as neither profit nor loss. Buys through card-snipe and sales through card-resale are logged for you."),
       el("div", { class: "grid3" }, left, rules, todate));
     if (b.recent && b.recent.length) {
       const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, [["Date"], ["Type"], ["Item"], ["Qty", "c-sm", true], ["Amount", null, true], ["Store", "c-sm"]].map(([h, c, n]) => cls(el("th", { class: n ? "num" : null, text: h }), c)))),
@@ -809,12 +858,249 @@ const D = /*__DATA__*/null;
     return s;
   }
 
+  // ---------- settings ----------
+  // Every rule the skills follow. Opened from the PokeHub app, the page comes from PokeHub's helper with a token
+  // (D.edit) and Save writes cards/config.json and cards/watch.json through it. The file copy has no token: it
+  // shows the same values and changes nothing.
+  // A field is [path, kind, label, before, after, tooltip]; the kinds and their ranges are pokehub.py's SETTINGS_FIELDS.
+  const PRICE_PATHS = ["budget.max_price_by_type.booster-box", "budget.max_price_by_type.etb", "budget.max_price_by_type.bundle",
+    "budget.max_price_by_type.tin", "budget.max_price_by_type.blister", "budget.per_item_max"];
+  const SET_GROUPS = [
+    { title: "Price rules", unit: "each, before tax", wide: true, f3: true, fields: [
+      ["budget.max_price_by_type.booster-box", "price", "Booster box", "$", "", "Most you'll pay for one booster box. Over it, it isn't bought."],
+      ["budget.max_price_by_type.etb", "price", "ETB", "$", "", "Most you'll pay for one Elite Trainer Box. Over it, it isn't bought."],
+      ["budget.max_price_by_type.bundle", "price", "Bundle", "$", "", "Most you'll pay for one booster bundle. Over it, it isn't bought."],
+      ["budget.max_price_by_type.tin", "price", "Tin", "$", "", "Most you'll pay for one tin. Over it, it isn't bought."],
+      ["budget.max_price_by_type.blister", "price", "Blister", "$", "", "Most you'll pay for one blister. Over it, it isn't bought."],
+      ["budget.per_item_max", "price", "Everything else", "$", "", "Most you'll pay for anything else: collections, packs, singles."]] },
+    { title: "Budget", fields: [
+      ["budget.monthly_limit", "money", "Monthly limit", "$", "", "Buys minus refunds in a month, tax included."],
+      ["budget.reserve", "money", "Keep back", "$", "", "Never spent: comes off the monthly limit."],
+      ["budget.max_qty_per_product", "count", "Most of one product", "", "a month", "How many of one product in a month."],
+      ["budget.sales_tax_pct", "pct", "Sales tax", "", "%", "Added to every price before the budget check."],
+      ["budget.allow_preorders", "bool", "Pre-orders", "", "", "Off: pre-orders are never bought."],
+      ["budget.blocked", "list", "Blocked", "", "", "Names or item ids, one per line. These are never bought."]] },
+    { title: "Sell rule", fields: [
+      ["resale.min_gain_pct", "gain", "Floor", "+", "% over cost", "A sell signal needs the price at least this far over what you paid."],
+      ["resale.trail_pct", "pct+", "Fall from high", "", "%", "A sell signal fires once the price falls this far from its high."],
+      ["resale.min_points", "count", "Prices needed", "", "daily", "Daily prices a card needs before the rule can fire."],
+      ["resale.max_hold_days", "count", "Review after", "", "days held", "Anything held this long is flagged for review."],
+      ["pokehub.sell_signal_floor", "money", "Show signals from", "$", "", "Cards under this price stay off Needs you and the sell list."],
+      ["resale.marketplace", "choice", "Fees for", "", "", "The marketplace whose fees card-resale works out first."]] },
+    { title: "Drops and store checks", fields: [
+      ["scout.worth_it_score", "score", "Worth it at", "", "of 100", "A drop scored this or more by card-scout is worth buying."],
+      ["scout.horizon_days", "count", "Look ahead", "", "days", "How far ahead the Monday run proposes drops."],
+      ["stores.check_every_minutes", "count", "Check stock every", "", "min", "How often card-stock checks your store pages."],
+      ["stores.min_minutes_between_checks", "count", "One page at most every", "", "min", "The shortest gap between two checks of the same page."]] },
+    { title: "Release day, shipping, grading", fields: [
+      ["snipe.arrive_minutes_early", "count0", "On the page", "", "min early", "How early card-snipe opens the product page."],
+      ["snipe.refresh_seconds", "count", "Refresh every", "", "s", "How often the product page is refreshed before it opens."],
+      ["ship.handling_days", "count0", "Ship within", "", "days", "Sales not shipped by then are flagged late."],
+      ["grade.grader", "choice", "Grader", "", "", "Whose centering limits and fees card-grade uses."]] }];
+  const CHOICES = { "resale.marketplace": [["ebay", "eBay"], ["tcgplayer", "TCGplayer"]], "grade.grader": [["PSA", "PSA"], ["CGC", "CGC"]] };
+  const SAVED_KEY = "pokehub-saved";
+  // the same checks as pokehub.py: [value, null] or [null, why]
+  function checkSetting(kind, raw) {
+    if (kind === "list") {
+      const out = [];
+      for (const line of String(raw).split("\n")) {
+        const x = line.split(/\s+/).filter(Boolean).join(" ").slice(0, 120);
+        if (x && !out.some(o => o.toLowerCase() === x.toLowerCase())) out.push(x);
+      }
+      return out.length <= 200 ? [out, null] : [null, "at most 200 entries"];
+    }
+    const t = String(raw).replace(/[$,%\s]/g, "");
+    if (!/^[+]?(\d+\.?\d*|\.\d+)$/.test(t) && !/^-(\d+\.?\d*|\.\d+)$/.test(t)) return [null, "must be a number"];
+    const x = Number(t);
+    if ((kind === "count" || kind === "count0" || kind === "score") && !Number.isInteger(x)) return [null, "must be a whole number"];
+    if (kind === "price") return x > 0 ? [x, null] : [null, "must be more than $0"];
+    if (kind === "money") return x >= 0 ? [x, null] : [null, "can't be negative"];
+    if (kind === "pct") return x >= 0 && x <= 100 ? [x, null] : [null, "must be from 0 to 100"];
+    if (kind === "pct+") return x > 0 && x <= 100 ? [x, null] : [null, "must be more than 0 and at most 100"];
+    if (kind === "gain") return x >= 0 && x <= 1000 ? [x, null] : [null, "must be from 0 to 1000"];
+    if (kind === "count") return x >= 1 ? [x, null] : [null, "must be 1 or more"];
+    if (kind === "count0") return x >= 0 ? [x, null] : [null, "can't be negative"];
+    if (kind === "score") return x >= 0 && x <= 100 ? [x, null] : [null, "must be from 0 to 100"];
+    return [null, "unknown setting"];
+  }
+  const sameVal = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
+  const showVal = (kind, v) => v == null ? "" : kind === "list" ? v.join("\n") : String(v);
+
+  function settingsSec() {
+    const S = D.settings;
+    const about = el("span", null, "Every rule the skills follow, from cards/config.json and cards/watch.json. A price rule stops a buy: a product is worth buying only at or under its type's max, before tax, and a store page's own max applies too (the lower wins). Saving keeps the old files as .bak. Changes here only happen when you press Save, and only when PokeHub is opened from its app.");
+    if (!S) return section("settings", "Settings", about, el("div", { class: "card" }, el("p", { class: "empty", text: "No settings yet: rebuild PokeHub." })));
+    const token = D.edit && D.edit.token;
+    const KIND = {};
+    for (const g of SET_GROUPS) for (const f of g.fields) KIND[f[0]] = f[1];
+    const orig = {}, cur = {}, bad = {};                 // config paths, and "w:" + url for a store page's max
+    for (const p of Object.keys(KIND)) orig[p] = cur[p] = S.config[p];
+    for (const w of S.watch) orig["w:" + w.url] = cur["w:" + w.url] = w.max_price == null ? null : w.max_price;
+    const syncs = [], controls = [];
+    let helperDown = false, saving = false, leaving = false, barMsg = null;
+    const canEdit = () => !!token && !helperDown && !saving;
+    const kindOf = k => k.startsWith("w:") ? "price" : KIND[k];
+    const changed = () => Object.keys(orig).filter(k => !sameVal(cur[k], orig[k]));
+
+    function setVal(k, v, why) {
+      cur[k] = v;
+      if (why) bad[k] = why; else delete bad[k];
+      if (barMsg && barMsg.clears) barMsg = null;
+      apply();
+    }
+    function errNode(id) { return el("div", { class: "ferr", id: id + "-err", hidden: true }); }
+    function textBox(k, id, pre, post, label) {
+      const kind = kindOf(k), isList = kind === "list";
+      const input = el(isList ? "textarea" : "input", { id, autocomplete: "off", spellcheck: "false", "aria-describedby": id + "-err",
+        type: isList ? null : "text", rows: isList ? 4 : null, "aria-label": label || null, placeholder: k.startsWith("w:") ? "none" : null,
+        inputmode: isList ? null : (kind === "count" || kind === "count0" || kind === "score") ? "numeric" : "decimal" });
+      input.value = showVal(kind, cur[k]);
+      input.addEventListener("input", () => {
+        if (k.startsWith("w:") && !input.value.trim()) return setVal(k, null, null);
+        const [v, why] = checkSetting(kind, input.value);
+        setVal(k, why ? input.value : v, why);
+      });
+      controls.push(input);
+      syncs.push(() => { if (document.activeElement !== input) input.value = showVal(kind, cur[k]); });
+      return el("div", { class: "inbox" }, pre ? el("span", { class: "unit", "aria-hidden": "true", text: pre }) : null, input,
+        post ? el("span", { class: "unit", "aria-hidden": "true", text: post }) : null);
+    }
+    function field(f) {
+      const [k, kind, label, pre, post, hint] = f;
+      const id = "set-" + k.replace(/[^a-z0-9]+/gi, "-");
+      const wrap = el("div", { class: "field" + (kind === "list" ? " span2" : "") });
+      const err = errNode(id);
+      let ctl;
+      if (kind === "bool") {
+        const state = el("span", null);
+        ctl = el("button", { type: "button", class: "switch", role: "switch", "aria-labelledby": id + "-l", "aria-describedby": id + "-err" },
+          el("span", { class: "knob", "aria-hidden": "true" }), state);
+        ctl.addEventListener("click", () => setVal(k, !cur[k], null));
+        controls.push(ctl);
+        syncs.push(() => { ctl.setAttribute("aria-checked", String(!!cur[k])); state.textContent = cur[k] ? "Allowed" : "Not allowed"; });
+      } else if (kind === "choice") {
+        const btns = CHOICES[k].map(([v, t]) => {
+          const b = el("button", { type: "button", class: "fbtn", role: "radio", text: t });
+          b.addEventListener("click", () => setVal(k, v, null));
+          controls.push(b);
+          syncs.push(() => b.setAttribute("aria-checked", String(String(cur[k]).toLowerCase() === v.toLowerCase())));
+          return b;
+        });
+        ctl = el("div", { class: "seg", role: "radiogroup", "aria-labelledby": id + "-l" }, btns);
+      } else ctl = textBox(k, id, pre, post);
+      syncs.push(() => { wrap.classList.toggle("bad", !!bad[k]); err.hidden = !bad[k]; err.textContent = bad[k] || "";
+        const c = wrap.querySelector("input,textarea"); if (c) c.setAttribute("aria-invalid", bad[k] ? "true" : "false"); });
+      wrap.append(el(kind === "bool" || kind === "choice" ? "span" : "label", { class: "flabel", id: id + "-l", for: kind === "bool" || kind === "choice" ? null : id, title: hint, text: label }), ctl, err);
+      return wrap;
+    }
+    function group(g) {
+      return el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: g.title }), g.unit ? el("span", { class: "meta", text: g.unit }) : null),
+        el("div", { class: "fields" + (g.f3 ? " f3" : "") }, g.fields.map(field)));
+    }
+    function pageRow(w) {
+      const k = "w:" + w.url, id = "set-w-" + S.watch.indexOf(w);
+      const st = D.stock.items.find(s => s.url === w.url);
+      const rule = st && st.type_max != null ? (TYPE_LABEL[st.ptype] || "everything else") + " rule " + money(st.type_max) : null;
+      const row = el("div", { class: "prow" },
+        el("div", null, el("div", { class: "nm", text: w.name || w.url }),
+          el("div", { class: "meta" }, w.store || "", rule ? " · " + rule : "", " · ", el("a", { href: w.url, target: "_blank", rel: "noopener noreferrer", text: "Page ↗" }))),
+        textBox(k, id, "$", "", "Max price for " + (w.name || w.url) + (w.store ? " at " + w.store : "")), errNode(id));
+      const err = row.lastChild;
+      syncs.push(() => { row.classList.toggle("bad", !!bad[k]); err.hidden = !bad[k]; err.textContent = bad[k] || ""; });
+      return row;
+    }
+
+    const note = el("p", { class: "calm snote", role: "status" });
+    const msg = el("div", { class: "msg", role: "status" });
+    const discard = el("button", { type: "button", class: "btn", text: "Discard" });
+    const saveBtn = el("button", { type: "button", class: "btn primary", text: "Save" });
+    const bar = el("div", { class: "savebar", hidden: true }, msg, discard, saveBtn);
+    const pages = el("div", { class: "card", style: "margin-top:14px" },
+      el("div", { class: "chead" }, el("h3", { text: "Store pages" }), el("span", { class: "meta", text: "max price · blank for none" })),
+      S.watch.length ? S.watch.map(pageRow) : el("p", { class: "empty", text: "No store pages yet: tell Claude “watch this product”." }));
+    const [first, ...rest] = SET_GROUPS;
+
+    function apply() {
+      const on = canEdit(), n = changed().length, nb = Object.keys(bad).length;
+      for (const c of controls) c.disabled = !on;
+      for (const f of syncs) f();
+      note.replaceChildren();
+      note.hidden = !!token && !helperDown;
+      if (!token) note.append(ico("neutral"), "Open PokeHub from its app to change these.");
+      else if (helperDown) note.append(ico("warn"), "PokeHub's helper stopped. Reopen PokeHub from its app to change these.");
+      msg.replaceChildren();
+      if (barMsg) msg.append(ico(barMsg.kind), barMsg.text);
+      else if (nb) msg.append(ico("critical"), "Fix the marked " + (nb === 1 ? "field" : "fields") + ".");
+      else if (n) msg.append(plural(n, "unsaved change"));
+      if (barMsg && barMsg.button) msg.append(" ", barMsg.button);
+      bar.hidden = !token || (!n && !barMsg);
+      discard.disabled = !n || saving;
+      saveBtn.disabled = !on || !n || nb > 0;
+      saveBtn.textContent = saving ? "Saving…" : "Save";
+    }
+    discard.addEventListener("click", () => {
+      for (const k of Object.keys(orig)) cur[k] = orig[k];
+      for (const k of Object.keys(bad)) delete bad[k];
+      barMsg = null;
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // a focused box is not refilled
+      apply();
+    });
+    async function save() {
+      const keys = changed();
+      if (!keys.length || Object.keys(bad).length) return;
+      const body = { config: {}, watch: {}, base: S.base };
+      for (const k of keys) if (k.startsWith("w:")) body.watch[k.slice(2)] = cur[k]; else body.config[k] = cur[k];
+      // a missing type follows "everything else": send all six so each keeps the value shown here
+      if (PRICE_PATHS.some(p => p in body.config)) for (const p of PRICE_PATHS) body.config[p] = cur[p];
+      saving = true; barMsg = null; apply();
+      let r = null, j = null;
+      try {
+        r = await fetch("/api/settings", { method: "POST", cache: "no-store", body: JSON.stringify(body),
+          headers: { "Content-Type": "application/json", "X-PokeHub-Token": token } });
+        try { j = await r.json(); } catch (e) { j = null; }
+      } catch (e) { r = null; }
+      saving = false;
+      if (r && r.ok) {
+        try { sessionStorage.setItem(SAVED_KEY, new Date().toISOString()); } catch (e) { /* private mode: no note after the reload */ }
+        leaving = true; location.reload(); return;
+      }
+      if (!r) { helperDown = true; barMsg = { kind: "critical", text: "Couldn't reach PokeHub's helper. Reopen PokeHub from its app." }; }
+      else if (r.status === 409) {
+        const again = el("button", { type: "button", class: "btn", text: "Reload" });
+        again.addEventListener("click", () => { leaving = true; location.reload(); });
+        barMsg = { kind: "warn", text: "Changed somewhere else since this page loaded. Reload to see it; your changes here will be lost.", button: again };
+      } else if (r.status === 400 && j && j.errors) {
+        for (const [k, why] of Object.entries(j.errors.config || {})) if (k in cur) bad[k] = why;
+        for (const [u, why] of Object.entries(j.errors.watch || {})) if (("w:" + u) in cur) bad["w:" + u] = why;
+        barMsg = Object.keys(bad).length ? null : { kind: "critical", text: "PokeHub couldn't save these.", clears: true };
+      } else if (r.status === 403) { helperDown = true; barMsg = { kind: "critical", text: "PokeHub's helper didn't accept this page. Reopen PokeHub from its app." }; }
+      else barMsg = { kind: "critical", text: "PokeHub couldn't save these (" + r.status + ").", clears: true };
+      apply();
+    }
+    saveBtn.addEventListener("click", save);
+
+    if (token) {
+      let saved = null;
+      try { saved = sessionStorage.getItem(SAVED_KEY); sessionStorage.removeItem(SAVED_KEY); } catch (e) { saved = null; }
+      if (saved) barMsg = { kind: "good", text: "Saved · " + when(saved), clears: true };
+      // the helper stops 90 s after the last ping: keep it up while this page is open
+      const ping = () => fetch("/api/ping", { method: "POST", cache: "no-store", headers: { "X-PokeHub-Token": token } })
+        .then(r => r.ok, () => false).then(ok => { if (ok === helperDown) { helperDown = !ok; apply(); } });
+      ping(); setInterval(ping, 20000);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
+      addEventListener("beforeunload", e => { if (!leaving && changed().length) { e.preventDefault(); e.returnValue = ""; } });
+    }
+    const s = section("settings", "Settings", about, note, group(first), el("div", { class: "sgrid" }, rest.map(group)), pages, bar);
+    apply();
+    return s;
+  }
+
   // ---------- help ----------
   function help() {
     const s = section("help", "How it works", null,
       el("div", { class: "card help" }, el("ul", null,
         el("li", null, "It's rebuilt from your files in cards/ each time you open the PokeHub app, and whenever you (or a scheduled run) tell Claude “rebuild PokeHub”."),
-        el("li", null, "It only shows things. To act, tell Claude in the app: ", say("snipe <product> at <store>"), " to plan a buy, ", say("what would I net on <card>?"), " to check a sale, ", say("add <card> to my binder"), ", or ", say("rebuild PokeHub"), "."),
+        el("li", null, "It never buys, lists or sells. Settings changes your rules, and only when you press Save in PokeHub opened from its app. To act, tell Claude in the app: ", say("snipe <product> at <store>"), " to plan a buy, ", say("what would I net on <card>?"), " to check a sale, ", say("add <card> to my binder"), ", or ", say("rebuild PokeHub"), "."),
         el("li", null, "Nothing is bought, listed or sold without your typed yes for that exact order."),
         el("li", null, "Gain is market value minus what you paid, before fees. A pack pull has no cost recorded, so the binder's gain counts only what you bought, and the pulls' value is shown on its own."),
         el("li", null, "Each section's “i” button says what it shows and where its numbers come from."),
@@ -823,7 +1109,7 @@ const D = /*__DATA__*/null;
     return s;
   }
 
-  app.append(overview(), collection(), stock(), drops(), resaleSec(), budgetSec(), help());
+  app.append(overview(), collection(), stock(), drops(), resaleSec(), budgetSec(), settingsSec(), help());
 
   // ---------- tabs: one section at a time; the address (#stock) says which, so links and Back work ----------
   const tabs = [...app.querySelectorAll("section.tab")];

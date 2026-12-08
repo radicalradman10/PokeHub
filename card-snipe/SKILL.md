@@ -56,7 +56,10 @@ user's own browser with Claude in Chrome.
 | `cards/collection.csv` | `bought` adds the item as `incoming` (card-collect) |
 
 card-budget must sit next to this folder (`../card-budget/budget.py`). If it
-is missing, the tool says "run /card-budget" and plans nothing.
+is missing, the tool says "run /card-budget" and plans nothing. The budget
+check includes your price rules: an order over its product type's rule
+(`budget.max_price_by_type`, the type from the drop) is not planned, and is
+stopped at checkout if the store's price came in higher.
 
 ## Setup, by the user, once per store
 
