@@ -1,0 +1,155 @@
+---
+name: pokehub
+description: >-
+  PokeHub. One page for the whole pack, and an app that opens it: your binder
+  value over time, your most valuable cards with pictures, the week's biggest
+  price moves, stock pages, upcoming drops with their scores, sell signals and
+  your budget, with a "Needs you" list on top. Builds a single offline HTML file
+  from cards/ with the other skills' own code, and installs a PokeHub app
+  (Start menu, Applications or app launcher) that rebuilds it each time it
+  opens. Read only. Use when the user says "open PokeHub", "show my dashboard",
+  "rebuild PokeHub", "make it an app", "one page for everything", or "how is my
+  collection doing".
+argument-hint: "[build | open | install | uninstall]"
+---
+
+# PokeHub
+
+PokeHub puts what the other eleven skills write into one page you can look
+at. It reads `cards/` with the pack's own code (card-collect values the binder,
+card-resale runs the sell rule, card-budget sums the month), so the numbers on
+the page are the numbers the skills report. It only shows things: nothing is
+bought, listed or sold from it.
+
+`${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/pokehub.py" build                 # write pokehub.html next to cards/
+python3 "${CLAUDE_SKILL_DIR}/pokehub.py" open                  # build, then open it in its own window
+python3 "${CLAUDE_SKILL_DIR}/pokehub.py" install [--dry-run]   # add the PokeHub app to this computer
+python3 "${CLAUDE_SKILL_DIR}/pokehub.py" uninstall             # take that app away again
+```
+
+Every command takes `--dir` (default `cards`). `build` also takes `--out PATH`,
+`--today YYYY-MM-DD` and `--json` (print the page's data instead of a summary).
+On Windows run Python as `python` (or `py`) if `python3` is not found.
+
+## What it reads and writes
+
+| file | what |
+| --- | --- |
+| `cards/collection.csv`, `cards/prices.csv` | the binder and its price history (card-collect, card-price); required |
+| `cards/drops.json` | upcoming drops and their scores (card-scout) |
+| `cards/stock.json`, `cards/watch.json` | the last stock check and your max prices (card-stock) |
+| `cards/ledger.csv`, `cards/config.json` | the budget and the rules (card-budget, card-resale) |
+| `cards/orders.json`, `cards/listings/*.json` | proposed orders and listing drafts (card-resale, card-snipe) |
+| `cards/cache/collect-card-*.json` | the card pictures' addresses, from card-collect's TCGdex lookups |
+| `pokehub.html` (next to `cards/`) | the page it writes; it holds your data, so keep it out of anything you share |
+| `cards/state/pokehub-app.log` | one line about the app's last open |
+
+It needs the other skills next to it (`../card-collect/binder.py`,
+`../card-resale/resale.py`, `../card-budget/budget.py`). If one is missing it
+says "install the whole PokeHub pack" and writes nothing.
+
+Config (optional): `pokehub.sell_signal_floor` in `cards/config.json`
+(default 50). The sell-signal list starts filtered to items worth at least
+that much, so a $2 card's signal does not bury a $1,000 one.
+
+## What the page shows
+
+- **Needs you**: worth-buying drops in the release window, sell signals, items
+  past `max_hold_days`, store pages open above your max price, stale and
+  unpriced prices. Each links to its section.
+- **Overview**: binder value and gain, budget left this month, stock pages
+  open, sell signals; the binder's value over time (what you hold today, at
+  each day's prices); value by set; your 12 most valuable items with their
+  TCGdex pictures; the biggest moves over 7 days (items at $5 or more).
+- **Collection**: every row, with search, filters (cards, graded, sealed, pack
+  pulls, stale, unpriced, sold), sorting and a price sparkline.
+- **Stock, Drops, Sell signals, Budget**: the same tables the skills print,
+  with the rule behind each one written next to it.
+
+The page is one file with no scripts from the web. It loads card pictures
+from TCGdex when it is opened, and works offline without them. Light and dark
+follow your system.
+
+## The rules
+
+- **Same numbers as the skills.** The binder is valued with card-collect's own
+  rule (newest price, source order, grades). If the page's totals differ from
+  `binder.py value` by more than a cent, `build` stops and writes nothing.
+- **Same sell rule.** Sell signals come from card-resale's `check_holdings`,
+  the trailing rule `resale.py weekly` reports.
+- **Worth buying** means card-scout's `worth_it` and a release between today and
+  `scout.horizon_days`, the same window `resale.py weekly` uses.
+- **Read only.** It never fetches, never changes a card file and never runs
+  another skill's command that writes.
+
+## The app
+
+`install` adds an app called PokeHub that runs `pokehub.py open` with the data
+folder you installed it from:
+
+| system | what install adds | tested |
+| --- | --- | --- |
+| Windows | a Start menu shortcut (runs `pythonw`, no console window) with its own icon | yes |
+| macOS | `~/Applications/PokeHub.app`, a small app bundle | not yet |
+| Linux | `~/.local/share/applications/pokehub.desktop` | not yet |
+
+`open` rebuilds the page, then opens it in its own window (Chrome, Edge,
+Chromium or Brave in app mode: no tabs, no address bar). With none of those it
+opens a normal browser tab. If the rebuild fails it opens the last page it
+built and says why (on Windows in a message box). Run `install` again after
+moving the pack or the data folder; `uninstall` removes only what `install`
+added.
+
+## Steps
+
+1. "Open PokeHub" or "show my dashboard": run `open`. If it says there is no
+   `collection.csv`, start with /card-collect.
+2. "Make it an app": run `install --dry-run`, tell the user what it will add
+   and where, then `install`. Say they can pin it to the taskbar or Dock.
+3. On a schedule: add `pokehub.py build` as the last step of the daily
+   /card-price run or the Monday /card-resale run, so the page is fresh when
+   they open it. A scheduled run never buys, lists or sells.
+4. Explain what the page shows in plain words when asked. To act on anything
+   it shows, use the skill that owns it: /card-snipe to plan a buy, /card-resale
+   to check a sale, /card-collect to add a card.
+
+## Example
+
+A real run with the test binder in `tests/fixtures/card-resale` (an example
+binder; the 2026-12-02 prices are real TCGplayer market prices, earlier ones
+are made-up history):
+
+```
+$ pokehub.py build --dir cards --today 2026-12-07
+Wrote pokehub.html: 4 priced rows, value $1,675.90, 0 unpriced, 0 stock pages, 5 drops, 4 sell checks
+
+$ pokehub.py install --dry-run
+Would create C:\Users\you\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\PokeHub.lnk
+  runs: C:\...\pythonw.exe -I -X utf8 "C:\...\pokehub\pokehub.py" open --dir "C:\...\cards"
+```
+
+The page's Needs you list for that binder: two worth-buying drops (Pokémon Day
+2027 Collection, score 76; Mega Rayquaza ex Premium Tournament Collection,
+score 78), a sell signal on Umbreon ex ($1,077.81, down 11.3% from its high of
+$1,214.50) and a review for Eevee ex (held 645 days). The Delta Reign Pokémon
+Center ETB is marked worth it in the file but released on 2026-11-06, so it is
+listed under Drops as released and not as worth buying.
+
+## What it never does
+
+- Never buys, lists, sells or reserves anything, and never asks for a yes: the
+  page has no buttons that act. Buying goes through /card-snipe and your yes.
+- Never fetches prices or stock. It shows what the other skills recorded.
+- Never sends your data anywhere. The page stays on your computer; only the
+  card pictures are loaded from TCGdex.
+
+## Fine print
+
+Not financial advice. Values are market prices you or /card-price recorded:
+what copies traded for, not what you would net after fees and postage. A sell
+signal is a rule firing, not a recommendation. Card pictures and data from
+TCGdex (tcgdex.dev). PokeHub is a fan-made tool, not affiliated with or
+endorsed by Nintendo, The Pokémon Company, TCGdex, TCGplayer or any store.

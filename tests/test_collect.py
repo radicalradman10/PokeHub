@@ -148,6 +148,14 @@ class Rows(unittest.TestCase):
         with self.assertRaises(binder.CollectError):
             binder.new_row("sv08.5-161", 1, 1, TODAY, name="x", status="sold")
 
+    def test_set_ids_can_hold_hyphens(self):
+        # TCGdex set ids like 30th-c (30th Celebration: Classic Collection) and tk-dp-m (a trainer kit)
+        for iid in ("30th-c-006", "tk-dp-m-2", "sv08.5-161"):
+            self.assertEqual(binder.new_row(iid, 1, 0, TODAY, name="x")["item_id"], iid)
+        for bad in ("-006", "30th-c-", "30th c-006"):
+            with self.assertRaises(binder.CollectError, msg=bad):
+                binder.new_row(bad, 1, 0, TODAY, name="x")
+
 
 class Value(unittest.TestCase):
     def test_the_example_binder(self):

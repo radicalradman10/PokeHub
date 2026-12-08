@@ -109,6 +109,14 @@ class PeakRule(unittest.TestCase):
         self.assertEqual(res["floor"], 1300)
         self.assertIn("under your floor", " ".join(res["reasons"]))
 
+    def test_a_zero_cost_pack_pull_can_sell_without_a_percentage(self):
+        # a card pulled from a pack costs $0: the floor is $0 and there is no gain percentage to print
+        res = resale.peak_check(umbreon_points(), 0.0, S, D(2026, 12, 7), D(2026, 4, 18))
+        self.assertEqual(res["action"], "SELL")
+        self.assertIsNone(res["gain_pct"])
+        self.assertIn("n/a", " ".join(res["reasons"]))
+        self.assertEqual(resale.pct(None), "n/a")
+
     def test_it_needs_min_points(self):
         pts = umbreon_points()[-3:]
         res = resale.peak_check(pts, 500, S, D(2026, 12, 7))

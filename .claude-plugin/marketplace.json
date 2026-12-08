@@ -1,18 +1,18 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "card-skill",
-  "description": "The Card skill pack for Claude",
+  "name": "pokehub",
+  "description": "PokeHub: the Card skill pack for Claude, with a dashboard app",
   "owner": {
-    "name": "Jake Schincariol",
-    "url": "https://opusjake.ai"
+    "name": "radicalradman10",
+    "url": "https://github.com/radicalradman10"
   },
   "plugins": [
     {
-      "name": "card-skill",
-      "description": "Eleven Claude skills for Pokémon cards: find the rarest upcoming drops, check where they're in stock, line up the order on release, budget, track prices, spot chase cards, keep your collection, check fakes, predict grades, resell at the peak and ship every sale.",
+      "name": "pokehub",
+      "description": "Twelve Claude skills for Pokémon cards: find the rarest upcoming drops, check where they're in stock, line up the order on release, budget, track prices, spot chase cards, keep your collection, check fakes, predict grades, resell at the peak, ship every sale, and see it all on one dashboard.",
       "source": "./",
       "category": "productivity",
-      "homepage": "https://github.com/Jakeschincariol/card-skill"
+      "homepage": "https://github.com/radicalradman10/PokeHub"
     }
   ]
 }

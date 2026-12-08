@@ -1,6 +1,9 @@
-# The Card skill
+# PokeHub
 
-11 Claude skills that find the rarest Pokémon card drops, track where they're in stock, line up your order the second they release, and resell at the peak. Nothing is bought or sold without your yes.
+12 Claude skills that find the rarest Pokémon card drops, track where they're in stock, line up your order the second they release, resell at the peak, and show it all on one dashboard. Nothing is bought or sold without your yes.
+
+PokeHub is built on [The Card skill](https://github.com/Jakeschincariol/card-skill)
+by Jake Schincariol, with a dashboard app added on top.
 
 Free, MIT, no signup, no API key. The tools are plain Python that read public
 data: card prices from TCGdex (TCGplayer and Cardmarket), store pages, and your
@@ -11,7 +14,10 @@ available. One gets them on release for you: it is on the page before the drop,
 fills the cart, and stops at the last button for your yes. And the craziest one
 is the resale skill. Every week it scans the upcoming drops, lines up the ones
 worth buying, watches what you hold, and tells you when to sell: on the way
-down from the peak, with the listing already drafted.
+down from the peak, with the listing already drafted. And when you just want
+to look, PokeHub puts it all on one page, with its own app: what your
+binder is worth and how it moved, your best cards, stock, drops, sell signals
+and your budget, with whatever needs you on top.
 
 And nothing is bought, listed or sold until you say yes. No bots: no CAPTCHA
 tricks, no queue tricks, one account, the store's limits.
@@ -21,7 +27,7 @@ tricks, no queue tricks, one account, the store's limits.
 Paste this into Claude:
 
 ```
-https://github.com/Jakeschincariol/card-skill
+https://github.com/radicalradman10/PokeHub
 
 install skill
 ```
@@ -29,17 +35,17 @@ install skill
 Or as a plugin, in Claude Code:
 
 ```
-/plugin marketplace add Jakeschincariol/card-skill
-/plugin install card-skill@card-skill
+/plugin marketplace add radicalradman10/PokeHub
+/plugin install pokehub@pokehub
 ```
 
 Claude Code namespaces plugin skills, so installed as a plugin they show up as
-`/card-skill:card-scout` and so on. Copy the folders instead if you want plain
-`/card-scout`:
+`/pokehub:card-scout`, `/pokehub:pokehub` and so on. Copy the folders instead if
+you want plain `/card-scout` and `/pokehub`:
 
 ```bash
-git clone https://github.com/Jakeschincariol/card-skill.git
-cp -r card-skill/card-* ~/.claude/skills/
+git clone https://github.com/radicalradman10/PokeHub.git
+cp -r PokeHub/card-* PokeHub/pokehub ~/.claude/skills/
 ```
 
 Project-local instead of global: copy the same folders into your repo's
@@ -52,7 +58,7 @@ The tools need Python 3.8 or newer. Nothing to pip install. Your rules live in
 number yours. Buying and selling in a store happens in your own browser, signed
 in by you, through Claude in Chrome.
 
-## The eleven
+## The twelve
 
 | command | job | what it does |
 | --- | --- | --- |
@@ -67,6 +73,7 @@ in by you, through Claude in Chrome.
 | `/card-fake` | Fake Spotter | Scores a listing's risk with every red flag and why, checks whether a collector number can exist in its set, and walks the card-in-hand checks. |
 | `/card-ship` | Shipper | Picks the right way to ship each sale (envelope, bubble mailer, box, signature), prints the packing checklist, and tracks what's due. |
 | `/card-budget` | Budget Keeper | Your monthly limit, per-item cap and per-product quantity. Every buy is checked before it is lined up. |
+| `/pokehub` | PokeHub | One page for all of it, and a PokeHub app that opens it: binder value over time, top cards with pictures, movers, stock, drops, sell signals, budget. Read only. |
 
 ## How to use it
 
@@ -78,6 +85,7 @@ scout -> stock -> budget -> snipe                    (get it on release)
 resale weekly = scout + budget -> proposals -> snipe (the Monday run)
 price -> resale peak -> resale list -> ship          (sell at the peak)
 rarity / grade / fake / collect                      (know what you hold)
+pokehub                                              (see it all on one page)
 ```
 
 An example, with real data from 2 December 2026:
@@ -121,6 +129,25 @@ Set the Monday run once, as a scheduled task in your Claude app (or `/schedule`
 in Claude Code). A scheduled run has nobody to say yes, so it only proposes
 and reports. You approve the buys and the listings when you read it.
 
+## The PokeHub app
+
+Tell Claude "make PokeHub an app", or run it yourself from the
+folder that holds `cards/`:
+
+```bash
+python3 pokehub/pokehub.py install --dry-run   # what it would add, and where
+python3 pokehub/pokehub.py install             # add the PokeHub app
+```
+
+On Windows that is a Start menu shortcut with its own icon (pin it to the
+taskbar); on macOS an app in `~/Applications`; on Linux an entry in your app
+launcher. Each time you open it, it rebuilds the page from `cards/` and opens
+it in its own window (Chrome or Edge in app mode, or your default browser).
+Windows is tested; macOS and Linux are written but not tested yet. The page
+is one HTML file on your computer, `pokehub.html` next to `cards/`: it holds
+your data, so leave it out of anything you share. `uninstall` takes the app
+away again.
+
 ## The tools
 
 All standard-library Python. The network tools are polite about it: one
@@ -144,6 +171,7 @@ python3 card-collect/binder.py value                               # what your b
 python3 card-fake/fakecheck.py number "161/131" --set sv08.5       # can this card exist?
 python3 card-ship/ship.py pack --value 1250                        # how to ship it
 python3 card-budget/budget.py status                               # spent, left, profit
+python3 pokehub/pokehub.py open                                    # build the page, open it in its own window
 ```
 
 ```bash
@@ -186,7 +214,7 @@ judges the whole card. A high fake-risk score is a reason to walk away; a low
 one is not a guarantee. Buy where there is buyer protection.
 
 Pokémon and the Pokémon TCG are trademarks of Nintendo, Creatures and GAME
-FREAK. This project is not affiliated with or endorsed by them or by The
+FREAK. PokeHub is a fan-made project, not affiliated with or endorsed by them or by The
 Pokémon Company, TCGplayer, Cardmarket or any store named here.
 
 ## Files
@@ -203,7 +231,21 @@ card-collect/  SKILL.md, binder.py
 card-fake/     SKILL.md, fakecheck.py
 card-ship/     SKILL.md, ship.py, rules.json
 card-budget/   SKILL.md, budget.py, config.example.json
+pokehub/       SKILL.md, pokehub.py, template.html, pokehub.ico
 tests/         unittest suite + offline fixtures
 ```
 
-MIT. Made by [Jake Schincariol](https://opusjake.ai).
+## What PokeHub adds
+
+PokeHub is a fork of [Jakeschincariol/card-skill](https://github.com/Jakeschincariol/card-skill).
+It adds `/pokehub` and fixes three things:
+
+- `/card-collect` accepts TCGdex set ids that hold a hyphen, like
+  `30th-c-006` (30th Celebration: Classic Collection).
+- `/card-resale` no longer stops on an item that cost $0 (a pack pull): the
+  gain shows as n/a and the trailing rule still runs.
+- The card-grade test fixture `tests/fixtures/card-grade/cards/config.json` is
+  back in the repo; `.gitignore` had left it out.
+
+MIT. Made by [Jake Schincariol](https://opusjake.ai). PokeHub and the
+fixes in this fork by [radicalradman10](https://github.com/radicalradman10).

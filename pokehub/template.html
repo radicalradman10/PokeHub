@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PokeHub</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='%23338ced'/><stop offset='1' stop-color='%231b64be'/></linearGradient></defs><rect x='8' y='8' width='240' height='240' rx='56' fill='url(%23g)'/><rect x='104' y='36' width='104' height='144' rx='16' fill='white' fill-opacity='.42'/><rect x='52' y='72' width='112' height='148' rx='16' fill='white'/><polyline points='72,190 98,162 120,174 146,124' fill='none' stroke='%23257de0' stroke-width='12' stroke-linecap='round' stroke-linejoin='round'/><circle cx='146' cy='124' r='12' fill='%23257de0'/></svg>">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10); --hover: rgba(11,11,11,0.035);
+  --series: #257de0; --other: #84b9f3;
+  --good: #0aac23; --warn: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --up: #006c10;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --hover: rgba(255,255,255,0.04);
+    --series: #338ced; --other: #1757ac; --up: #53c556;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --hover: rgba(255,255,255,0.04);
+  --series: #338ced; --other: #1757ac; --up: #53c556;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--series); }
+.wrap { max-width: 1220px; margin: 0 auto; padding: 0 22px 56px; }
+header.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; padding: 30px 0 14px; }
+h1 { font-size: 26px; margin: 0; font-weight: 680; letter-spacing: -0.01em; }
+.sub { color: var(--ink-2); margin: 4px 0 0; }
+nav.jump { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 8px 0; margin: 0 0 18px;
+  background: color-mix(in srgb, var(--page) 90%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+nav.jump a { padding: 6px 13px; border-radius: 999px; color: var(--ink-2); text-decoration: none; font-weight: 560; white-space: nowrap; }
+nav.jump a:hover { background: var(--hover); color: var(--ink); }
+section { margin-top: 34px; scroll-margin-top: 60px; }
+section > h2 { font-size: 19px; margin: 0 0 3px; font-weight: 660; }
+.lede { color: var(--ink-2); margin: 0 0 14px; max-width: 820px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; }
+.card h3 { font-size: 15px; margin: 0 0 2px; font-weight: 640; }
+.card .note { color: var(--ink-2); font-size: 12.5px; margin: 0 0 12px; }
+.muted { color: var(--ink-2); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-top: 14px; }
+.tile .label { color: var(--ink-2); font-size: 13px; font-weight: 560; }
+.tile .big { font-size: 30px; font-weight: 680; margin: 6px 0 2px; letter-spacing: -0.015em; }
+.tile .small { color: var(--ink-2); font-size: 13px; }
+.delta { font-weight: 620; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.tile .gainline { margin: 2px 0 4px; font-size: 14px; }
+.arrow-up { color: var(--up); } .arrow-down { color: var(--critical); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 14px; margin-top: 14px; }
+@media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } }
+.chart { position: relative; width: 100%; min-height: 240px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg .grid { stroke: var(--grid); stroke-width: 1; }
+svg .axis { stroke: var(--axis); stroke-width: 1; }
+svg .tick { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg .line { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg .dot { fill: var(--series); stroke: var(--surface); stroke-width: 2; }
+svg .cross { stroke: var(--axis); stroke-width: 1; }
+svg .spark { fill: none; stroke: var(--series); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.tip { position: fixed; z-index: 50; display: none; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); box-shadow: 0 8px 28px rgba(0,0,0,0.16); border-radius: 10px; padding: 8px 11px; font-size: 12.5px; max-width: 300px; }
+.tip-t { color: var(--ink-2); } .tip-v { font-weight: 680; font-size: 14.5px; }
+/* attention */
+.alerts { list-style: none; margin: 0; padding: 0; }
+.alerts li { display: flex; gap: 12px; align-items: flex-start; padding: 11px 0; border-top: 1px solid var(--grid); }
+.alerts li:first-child { border-top: 0; padding-top: 2px; }
+.alerts .t { font-weight: 620; }
+.alerts .b { color: var(--ink-2); font-size: 13px; }
+.alerts a.go { margin-left: auto; white-space: nowrap; font-size: 13px; font-weight: 560; text-decoration: none; }
+.ico { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff; margin-top: 1px; }
+.ico-good { background: var(--good); } .ico-warn { background: var(--warn); color: #0b0b0b; } .ico-serious { background: var(--serious); }
+.ico-critical { background: var(--critical); } .ico-neutral { background: var(--ink-2); color: var(--surface); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 3px; border-radius: 999px; font-size: 12.5px; font-weight: 560; white-space: nowrap; }
+.chip .ico { width: 16px; height: 16px; font-size: 10px; margin: 0; }
+.chip-good { background: color-mix(in srgb, var(--good) 14%, transparent); }
+.chip-warn { background: color-mix(in srgb, var(--warn) 20%, transparent); }
+.chip-serious { background: color-mix(in srgb, var(--serious) 18%, transparent); }
+.chip-critical { background: color-mix(in srgb, var(--critical) 14%, transparent); }
+.chip-neutral { background: var(--hover); border: 1px solid var(--border); }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border); color: var(--ink-2); white-space: nowrap; }
+.tag-grade { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.banner { border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: flex; gap: 12px; align-items: flex-start;
+  background: color-mix(in srgb, var(--warn) 16%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+/* bars */
+.bars { display: grid; gap: 4px; }
+.bar-row { display: grid; grid-template-columns: minmax(110px, 40%) 1fr 78px; gap: 10px; align-items: center; padding: 4px 6px; border-radius: 8px; cursor: default; }
+.bar-row:hover, .bar-row:focus { background: var(--hover); outline: none; }
+.bar-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { height: 14px; background: var(--series); border-radius: 0 4px 4px 0; min-width: 2px; }
+.bar.other { background: var(--other); }
+.bar-val { font-variant-numeric: tabular-nums; color: var(--ink-2); text-align: right; }
+.meter { height: 12px; background: var(--grid); border-radius: 999px; overflow: hidden; margin: 10px 0 6px; }
+.meter > span { display: block; height: 100%; background: var(--series); border-radius: 999px; }
+/* gallery */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 14px; margin-top: 14px; }
+.gcard { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 5px; }
+.gimg { width: 100%; aspect-ratio: 63 / 88; border-radius: 8px; object-fit: cover; background: var(--grid); display: grid; place-items: center; color: var(--ink-2); font-size: 28px; }
+.gname { font-weight: 620; font-size: 13px; line-height: 1.25; margin-top: 3px; }
+.gmeta { color: var(--ink-2); font-size: 12px; line-height: 1.3; }
+.gval { font-size: 18px; font-weight: 680; margin-top: auto; }
+.gcard .tag-grade { position: absolute; top: 16px; left: 16px; }
+/* tables */
+.tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 12px; }
+.search { flex: 1 1 240px; max-width: 360px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--axis); background: var(--surface); color: var(--ink); font: inherit; }
+.fbtn { border: 1px solid var(--border); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.fbtn:hover { background: var(--hover); }
+.fbtn[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.count { color: var(--ink-2); font-size: 13px; margin-left: auto; }
+.tbl-wrap { overflow-x: auto; }
+table.tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tbl th { font-size: 12px; color: var(--ink-2); font-weight: 600; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+.tbl th button { all: unset; cursor: pointer; }
+.tbl th button:hover, .tbl th button:focus-visible { color: var(--ink); text-decoration: underline; }
+.tbl td { padding: 8px 10px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+.tbl tbody tr:hover td { background: var(--hover); }
+.tbl .num { text-align: right; }
+.cardcell { display: flex; gap: 10px; align-items: center; min-width: 220px; }
+.thumb { flex: none; width: 30px; height: 42px; border-radius: 3px; object-fit: cover; background: var(--grid); display: grid; place-items: center; color: var(--ink-2); font-size: 14px; }
+.nm { font-weight: 600; }
+.meta { color: var(--ink-2); font-size: 12px; }
+.score { display: flex; align-items: center; gap: 8px; }
+.score-track { position: relative; width: 110px; height: 10px; background: var(--grid); border-radius: 999px; }
+.score-fill { height: 100%; background: var(--series); border-radius: 999px; }
+.score-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); left: 75%; }
+details.why summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
+details.why ul { margin: 4px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 12px; }
+details.numbers { margin-top: 10px; }
+details.numbers summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
+.kv { display: grid; grid-template-columns: auto auto; gap: 6px 18px; justify-content: start; font-variant-numeric: tabular-nums; }
+.kv dt { color: var(--ink-2); } .kv dd { margin: 0; font-weight: 600; }
+.say { font-family: inherit; background: var(--hover); border: 1px solid var(--border); padding: 1px 7px; border-radius: 6px; white-space: nowrap; }
+footer { margin-top: 40px; color: var(--ink-2); font-size: 13px; }
+footer ul { padding-left: 18px; }
+.empty { color: var(--ink-2); padding: 8px 0; }
+@media print { nav.jump { display: none; } .card { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>PokeHub</h1>
+      <p class="sub" id="updated"></p>
+    </div>
+  </header>
+  <nav class="jump" aria-label="Sections">
+    <a href="#overview">Overview</a><a href="#collection">Collection</a><a href="#stock">Stock</a>
+    <a href="#drops">Drops</a><a href="#resale">Sell signals</a><a href="#budget">Budget</a><a href="#help">How it works</a>
+  </nav>
+  <main id="app"></main>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+<script>
+const D = /*__DATA__*/null;
+(function () {
+  "use strict";
+  const app = document.getElementById("app");
+  if (!D) { app.textContent = "No data yet: build this page with  python3 pokehub/pokehub.py build  from the folder that holds cards/."; return; }
+
+  // ---------- helpers ----------
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "text") n.textContent = v;
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? "" : v);
+    }
+    for (const c of kids.flat()) {
+      if (c == null || c === false) continue;
+      n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return n;
+  }
+  const NS = "http://www.w3.org/2000/svg";
+  function sv(tag, attrs, ...kids) {
+    const n = document.createElementNS(NS, tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v);
+    for (const c of kids.flat()) if (c != null) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return n;
+  }
+  const USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  const USD0 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  const INT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+  const money = x => x == null ? "—" : USD.format(x);
+  const moneyShort = x => x == null ? "—" : (Math.abs(x) >= 1000 ? USD0.format(x) : USD.format(x));
+  const MINUS = "−";
+  const signed = x => x == null ? "—" : (x > 0.004 ? "+" : x < -0.004 ? MINUS : "") + USD.format(Math.abs(x));
+  const pct = (x, dg = 1) => x == null ? "—" : (x > 0 ? "+" : x < 0 ? MINUS : "") + Math.abs(x).toFixed(dg) + "%";
+  function parseDay(s) { if (!s) return null; const [y, m, d] = String(s).slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d); }
+  const fmtDay = d => d ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+  const fmtShort = d => d ? d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—";
+  const day = s => fmtDay(parseDay(s));
+  const dayShort = s => fmtShort(parseDay(s));
+  const when = iso => { if (!iso) return "—"; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
+  const plural = (n, one, many) => n + " " + (n === 1 ? one : (many || one + "s"));
+  const today = parseDay(D.today);
+  const SOURCES = { "tcgplayer-market": "TCGplayer", "collectr": "Collectr", "ebay-sold": "eBay sold", "user": "you", "cardmarket-trend": "Cardmarket" };
+  const src = s => SOURCES[s] || s || "";
+  const ICONS = { good: "✓", warn: "!", serious: "↓", critical: "✕", neutral: "•" };
+  const ico = (kind, glyph) => el("span", { class: "ico ico-" + kind, "aria-hidden": "true", text: glyph || ICONS[kind] });
+  const chip = (kind, label, glyph) => el("span", { class: "chip chip-" + kind }, ico(kind, glyph), el("span", { text: label }));
+  function deltaNode(x, asMoney) {
+    if (x == null) return el("span", { class: "muted", text: "—" });
+    const up = x > 0.004, down = x < -0.004;
+    return el("span", { class: "delta" },
+      up ? el("span", { class: "arrow-up", "aria-hidden": "true", text: "▲ " }) : down ? el("span", { class: "arrow-down", "aria-hidden": "true", text: "▼ " }) : null,
+      asMoney ? signed(x) : pct(x));
+  }
+  function thumb(src_, cls) {
+    if (!src_) return el("span", { class: cls || "thumb", "aria-hidden": "true", text: "▢" });
+    const img = el("img", { class: cls || "thumb", src: src_, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" });
+    img.addEventListener("error", () => { img.replaceWith(el("span", { class: cls || "thumb", "aria-hidden": "true", text: "▢" })); });
+    return img;
+  }
+  // tooltip
+  const tip = document.getElementById("tip");
+  function showTip(nodes, x, y) {
+    tip.replaceChildren(...nodes); tip.style.display = "block";
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let left = x + 14, top = y + 14;
+    if (left + w > innerWidth - 8) left = x - w - 14;
+    if (top + h > innerHeight - 8) top = y - h - 14;
+    tip.style.left = Math.max(8, left) + "px"; tip.style.top = Math.max(8, top) + "px";
+  }
+  const hideTip = () => { tip.style.display = "none"; };
+  function niceTicks(lo, hi, n) {
+    const span = hi - lo || Math.abs(hi) || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw))), e = raw / mag;
+    const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag;
+    const out = []; for (let v = Math.floor(lo / step) * step; v <= Math.ceil(hi / step) * step + step / 2; v += step) out.push(+v.toFixed(8));
+    return out;
+  }
+  function section(id, title, lede, ...kids) {
+    return el("section", { id }, el("h2", { text: title }), lede ? el("p", { class: "lede" }, lede) : null, ...kids);
+  }
+  const say = t => el("span", { class: "say", text: "“" + t + "”" });
+
+  // ---------- data ----------
+  const B = D.binder, T = B.totals;
+  const allRows = B.rows.map(r => Object.assign({ priced: true }, r))
+    .concat(B.unpriced.map(r => Object.assign({ priced: false, price: null, value: null, gain: null, hist: [] }, r)))
+    .concat(B.sold.map(r => Object.assign({ priced: false, isSold: true, price: null, value: null, hist: [] }, r)));
+  const stockOpen = s => s.status === "in_stock" || s.status === "preorder";
+  const overMax = s => s.max_price != null && s.price != null && s.price > s.max_price + 0.005;
+  const floorUsd = D.resale.report_floor;
+  const RS = D.resale.settings;
+
+  // ---------- header ----------
+  const built = new Date(D.built_at);
+  const ageH = (Date.now() - built.getTime()) / 3600000;
+  const lastPriceDay = B.price_dates.length ? B.price_dates[B.price_dates.length - 1] : null;
+  document.getElementById("updated").append(
+    "Updated " + built.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+    ageH >= 1 ? " (" + (ageH < 48 ? Math.round(ageH) + " h" : Math.round(ageH / 24) + " days") + " ago)" : "",
+    lastPriceDay ? " · prices as of " + day(lastPriceDay) : "");
+
+  // ---------- overview ----------
+  // the same window card-resale weekly uses: worth it, and releasing between today and the horizon
+  const buyable = d => d.worth_it && d.days != null && d.days >= 0 && d.days <= RS.horizon_days;
+  function attention() {
+    const items = [];
+    for (const s of D.stock.items) if (stockOpen(s) && !overMax(s))
+      items.push({ kind: "good", title: (s.status === "in_stock" ? "In stock" : "Pre-order open") + " at " + s.store,
+        body: s.name + " · " + money(s.price) + (s.max_price != null ? " (your max " + money(s.max_price) + ")" : ""), href: s.url, link: "Open store page", ext: true });
+    for (const d of D.drops.drops) if (buyable(d))
+      items.push({ kind: "good", glyph: "★", title: "Worth buying: " + d.name, body: "Releases " + day(d.release) + " · score " + d.score + ". Tell Claude to plan it with card-snipe.", href: "#drops", link: "See drops" });
+    for (const r of D.resale.items) {
+      if (r.last == null || r.last < floorUsd) continue;
+      if (r.action === "SELL") items.push({ kind: "serious", title: "Sell signal: " + r.name, body: money(r.last) + ", down " + (r.fall_pct || 0).toFixed(1) + "% from its high of " + money(r.high) + ". Ask Claude what you'd net.", href: "#resale", link: "See signal" });
+      if (r.over_max_hold) items.push({ kind: "warn", title: "Review: " + r.name, body: "Held " + r.held_days + " days, past your " + RS.max_hold_days + "-day limit.", href: "#resale", link: "See signal" });
+    }
+    const om = D.stock.items.filter(s => stockOpen(s) && overMax(s));
+    if (om.length) items.push({ kind: "warn", title: plural(om.length, "page") + " open above your max price", body: om.map(s => s.store + " " + money(s.price) + " (max " + money(s.max_price) + ")").join(" · "), href: "#stock", link: "See stock" });
+    if (T.stale_rows) items.push({ kind: "warn", title: plural(T.stale_rows, "price") + " over 14 days old", body: "Tell Claude “update my card prices” (/card-price), or add a recent sold price by hand.", href: "#collection", link: "See them", filter: "stale" });
+    if (T.unpriced_rows) items.push({ kind: "neutral", title: plural(T.unpriced_rows, "item") + " without a price", body: "Their cost (" + money(T.unpriced_cost) + ") is left out of the totals.", href: "#collection", link: "See them", filter: "unpriced" });
+    return items;
+  }
+  function tile(label, big, small, extra) {
+    return el("div", { class: "card tile" }, el("div", { class: "label", text: label }), el("div", { class: "big" }, big), extra || null, el("div", { class: "small" }, small));
+  }
+  function overview() {
+    const s = section("overview", "Overview", null);
+    if (ageH > 36) s.append(el("div", { class: "banner", role: "status" }, ico("warn"),
+      el("div", null, el("b", { text: "This page hasn't been rebuilt in " + (ageH < 48 ? Math.round(ageH) + " hours" : Math.round(ageH / 24) + " days") + ". " }),
+        "It rebuilds each time you open the PokeHub app. Open it again, or tell Claude ", say("rebuild PokeHub"), ".")));
+    const items = attention();
+    const box = el("div", { class: "card" }, el("h3", { text: "Needs you" }));
+    if (!items.some(i => i.kind !== "neutral")) box.append(el("p", { class: "note", text: "Nothing to act on right now." }));
+    const ul = el("ul", { class: "alerts" });
+    for (const i of items) ul.append(el("li", null, ico(i.kind, i.glyph), el("div", null, el("div", { class: "t", text: i.title }), el("div", { class: "b", text: i.body })),
+      el("a", { class: "go", href: i.href, target: i.ext ? "_blank" : null, rel: i.ext ? "noopener noreferrer" : null,
+        onclick: i.filter ? () => setFilter(i.filter) : null }, i.link + (i.ext ? " ↗" : " →"))));
+    if (items.length) box.append(ul);
+    s.append(box);
+
+    const b = D.budget, monthName = parseDay(b.month + "-01").toLocaleDateString("en-US", { month: "long" });
+    const spentPct = b.monthly_limit ? Math.min(100, b.spent_this_month / b.monthly_limit * 100) : 0;
+    const open = D.stock.items.filter(stockOpen).length, okOpen = D.stock.items.filter(x => stockOpen(x) && !overMax(x)).length;
+    const sells = D.resale.items.filter(r => r.action === "SELL" && r.last >= floorUsd).length;
+    s.append(el("div", { class: "tiles" },
+      tile("Binder value", money(T.value), INT.format(T.units) + " priced items · you paid " + money(T.cost),
+        el("div", { class: "gainline" }, deltaNode(T.gain, true), el("span", { class: "muted", text: " (" + pct(T.gain_pct, 0) + ") before fees" }))),
+      tile("Budget left in " + monthName, money(b.remaining), money(b.spent_this_month) + " of " + money(b.monthly_limit) + " spent",
+        el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": b.monthly_limit, "aria-valuenow": b.spent_this_month, "aria-label": "Spent this month" }, el("span", { style: "width:" + spentPct + "%" }))),
+      tile("Stock watch", open + " of " + D.stock.items.length + " open", okOpen + " at or under your max · checked " + when(D.stock.checked)),
+      tile("Sell signals ($" + floorUsd + "+)", String(sells), sells ? "see Sell signals below" : "nothing to sell right now")));
+
+    const lineHost = el("div", { class: "chart" }), barHost = el("div", { class: "bars" });
+    const vh = B.value_history;
+    s.append(el("div", { class: "grid2" },
+      el("div", { class: "card" }, el("h3", { text: "Binder value over time" }),
+        el("p", { class: "note", text: vh.length > 1 ? "What you hold today, at each day's prices." : "One day of prices so far (" + (vh.length ? day(vh[0][0]) : "none") + "). The line fills in as /card-price records a price each day." }),
+        lineHost, numbersTable(["Date", "Value"], vh.map(p => [day(p[0]), money(p[1])]))),
+      el("div", { class: "card" }, el("h3", { text: "Value by set" }), el("p", { class: "note", text: "Where your binder's value sits. Hover a bar for details." }), barHost)));
+    requestAnimationFrame(() => { lineChart(lineHost, vh); barList(barHost, B.by_set); });
+    new ResizeObserver(debounce(() => lineChart(lineHost, vh), 120)).observe(lineHost);
+
+    // top cards
+    const top = B.rows.slice().sort((a, b) => b.value - a.value).slice(0, 12);
+    const gal = el("div", { class: "gallery" });
+    for (const r of top) gal.append(el("div", { class: "gcard" },
+      thumb(r.img, "gimg"), r.grade ? el("span", { class: "tag tag-grade", text: r.grade }) : null,
+      el("div", { class: "gname", text: r.name }), el("div", { class: "gmeta", text: r.set + (r.variant && !r.grade ? " · " + r.variant : "") + (r.qty > 1 ? " · ×" + INT.format(r.qty) : "") }),
+      el("div", { class: "gval", text: money(r.value) }),
+      el("div", { class: "gmeta" }, deltaNode(r.gain, true), r.cost_each ? "" : " · pack pull")));
+    s.append(el("h3", { style: "margin:26px 0 0;font-size:15px", text: "Your 12 most valuable" }), gal);
+
+    // movers
+    const M = D.movers, mv = el("div", { class: "card", style: "margin-top:14px" }, el("h3", { text: "Biggest movers" }));
+    if (!M.since) mv.append(el("p", { class: "note", text: "Price moves show up once there are two days of prices." }));
+    else {
+      mv.append(el("p", { class: "note", text: "Change since " + day(M.since) + ", cards at $5 or more." }));
+      const g = el("div", { class: "grid2", style: "margin-top:0" });
+      for (const [label, list] of [["Up", M.up], ["Down", M.down]]) {
+        const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, el("th", { text: label }), el("th", { class: "num", text: "Then" }), el("th", { class: "num", text: "Now" }), el("th", { class: "num", text: "Change" }))));
+        const tb = el("tbody");
+        if (!list.length) tb.append(el("tr", null, el("td", { colspan: 4, class: "muted", text: "None" })));
+        for (const m of list) tb.append(el("tr", null, el("td", null, el("div", { class: "cardcell" }, thumb(m.img), el("div", null, el("div", { class: "nm", text: m.name }), el("div", { class: "meta", text: m.set + (m.printing ? " · " + m.printing : "") })))),
+          el("td", { class: "num", text: money(m.from) }), el("td", { class: "num", text: money(m.to) }), el("td", { class: "num" }, deltaNode(m.change_pct))));
+        t.append(tb); g.append(el("div", { class: "tbl-wrap" }, t));
+      }
+      mv.append(g);
+    }
+    s.append(mv);
+    return s;
+  }
+  function numbersTable(head, rows) {
+    const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, head.map((h, i) => el("th", { class: i ? "num" : null, text: h })))));
+    const tb = el("tbody"); for (const r of rows) tb.append(el("tr", null, r.map((c, i) => el("td", { class: i ? "num" : null, text: c })))); t.append(tb);
+    return el("details", { class: "numbers" }, el("summary", { text: "See the numbers" }), el("div", { class: "tbl-wrap" }, t));
+  }
+  function debounce(f, ms) { let t; return () => { clearTimeout(t); t = setTimeout(f, ms); }; }
+
+  function lineChart(host, pts) {
+    host.replaceChildren();
+    if (!pts.length) { host.append(el("p", { class: "empty", text: "No prices yet." })); return; }
+    const W = Math.max(300, host.clientWidth || 520), H = 240, m = { t: 12, r: 18, b: 28, l: 70 };
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    const data = pts.map(([d, v]) => ({ d: parseDay(d), v }));
+    let t0 = data[0].d.getTime(), t1 = data[data.length - 1].d.getTime();
+    const single = t0 === t1;
+    if (single) { t0 -= 3 * 864e5; t1 += 3 * 864e5; }
+    let lo = Math.min(...data.map(p => p.v)), hi = Math.max(...data.map(p => p.v));
+    if (hi - lo < 1e-6) { lo = lo * 0.9; hi = hi * 1.1 || 1; } else { const pad = (hi - lo) * 0.12; lo -= pad; hi += pad; }
+    const ticks = niceTicks(Math.max(0, lo), hi, 4); lo = ticks[0]; hi = ticks[ticks.length - 1];
+    const x = t => m.l + (t - t0) / (t1 - t0) * iw, y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+    const svg = sv("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Binder value by day, latest " + money(data[data.length - 1].v) });
+    for (const tv of ticks) {
+      svg.append(sv("line", { class: "grid", x1: m.l, x2: W - m.r, y1: y(tv), y2: y(tv) }));
+      svg.append(sv("text", { class: "tick", x: m.l - 8, y: y(tv), "text-anchor": "end", "dominant-baseline": "middle" }, moneyShort(tv)));
+    }
+    svg.append(sv("line", { class: "axis", x1: m.l, x2: W - m.r, y1: m.t + ih, y2: m.t + ih }));
+    let xt;
+    if (single || data.length <= 6) xt = data.map(p => p.d.getTime());
+    else { const n = Math.max(2, Math.min(6, Math.floor(iw / 110))); xt = []; for (let i = 0; i < n; i++) xt.push(data[Math.round(i * (data.length - 1) / (n - 1))].d.getTime()); }
+    for (const t of xt) svg.append(sv("text", { class: "tick", x: x(t), y: H - 8, "text-anchor": "middle" }, fmtShort(new Date(t))));
+    if (data.length > 1) svg.append(sv("path", { class: "line", d: data.map((p, i) => (i ? "L" : "M") + x(p.d.getTime()).toFixed(1) + "," + y(p.v).toFixed(1)).join("") }));
+    const last = data[data.length - 1];
+    svg.append(sv("circle", { class: "dot", cx: x(last.d.getTime()), cy: y(last.v), r: 4.5 }));
+    const cross = sv("line", { class: "cross", y1: m.t, y2: m.t + ih, visibility: "hidden" });
+    const hdot = sv("circle", { class: "dot", r: 4.5, visibility: "hidden" });
+    const hit = sv("rect", { x: m.l, y: m.t, width: iw, height: ih, fill: "transparent" });
+    svg.append(cross, hdot, hit);
+    hit.addEventListener("mousemove", e => {
+      const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * (W / r.width);
+      let best = data[0], bd = Infinity;
+      for (const p of data) { const dd = Math.abs(x(p.d.getTime()) - px); if (dd < bd) { bd = dd; best = p; } }
+      const cx = x(best.d.getTime());
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      hdot.setAttribute("cx", cx); hdot.setAttribute("cy", y(best.v)); hdot.setAttribute("visibility", "visible");
+      showTip([el("div", { class: "tip-t", text: fmtDay(best.d) }), el("div", { class: "tip-v", text: money(best.v) })], e.clientX, e.clientY);
+    });
+    hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); hdot.setAttribute("visibility", "hidden"); hideTip(); });
+    host.append(svg);
+  }
+  function barList(host, items) {
+    host.replaceChildren();
+    const max = Math.max(...items.map(i => i.value), 1), total = items.reduce((a, i) => a + i.value, 0) || 1;
+    for (const it of items) {
+      const row = el("div", { class: "bar-row", tabindex: 0, "aria-label": it.set + ": " + money(it.value) },
+        el("div", { class: "bar-label", text: it.set }),
+        el("div", null, el("div", { class: "bar" + (it.other ? " other" : ""), style: "width:" + (it.value / max * 100).toFixed(2) + "%" })),
+        el("div", { class: "bar-val", text: moneyShort(it.value) }));
+      const show = e => showTip([el("div", { class: "tip-t", text: it.set }), el("div", { class: "tip-v", text: money(it.value) }),
+        el("div", { class: "tip-t", text: INT.format(it.units) + " items · " + (it.value / total * 100).toFixed(1) + "% of the binder" })], e.clientX, e.clientY);
+      row.addEventListener("mousemove", show); row.addEventListener("mouseleave", hideTip);
+      row.addEventListener("focus", () => { const r = row.getBoundingClientRect(); show({ clientX: r.right - 80, clientY: r.top }); });
+      row.addEventListener("blur", hideTip);
+      host.append(row);
+    }
+  }
+  function spark(hist) {
+    if (!hist || hist.length < 2) return el("span", { class: "muted", text: "—" });
+    const W = 72, H = 20, v = hist.map(p => p[1]), lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+    const d = v.map((p, i) => (i ? "L" : "M") + (1 + i * (W - 2) / (v.length - 1)).toFixed(1) + "," + (H - 2 - (p - lo) / span * (H - 4)).toFixed(1)).join("");
+    return sv("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "price " + money(v[0]) + " to " + money(v[v.length - 1]) }, sv("path", { class: "spark", d }));
+  }
+
+  // ---------- collection ----------
+  let setFilter = () => {};
+  function collection() {
+    const FILTERS = [
+      ["all", "All", r => !r.isSold], ["card", "Cards", r => !r.isSold && r.kind !== "sealed" && !r.grade],
+      ["graded", "Graded", r => !r.isSold && !!r.grade], ["sealed", "Sealed", r => !r.isSold && r.kind === "sealed"],
+      ["pulls", "Pack pulls ($0)", r => !r.isSold && !r.cost_each], ["collectr", "Collectr-priced", r => r.source === "collectr"],
+      ["stale", "Stale price", r => r.priced && r.stale_days > 0], ["unpriced", "No price", r => !r.priced && !r.isSold],
+      ["sold", "Sold", r => r.isSold]];
+    const COLS = [
+      { key: "name", label: "Card", sort: r => r.name.toLowerCase(), td: r => el("td", null, el("div", { class: "cardcell" }, thumb(r.img),
+          el("div", null, el("div", { class: "nm", text: r.name }), el("div", { class: "meta", text: r.set + (r.item_id && !r.item_id.startsWith("sealed/") ? " · " + r.item_id : "") })))) },
+      { key: "printing", label: "Printing", sort: r => (r.grade || r.variant || "").toLowerCase(),
+        td: r => el("td", null, r.grade ? el("span", { class: "tag tag-grade", text: r.grade }) : el("span", { class: "meta", text: r.kind === "sealed" ? "sealed" : (r.variant || "") })) },
+      { key: "qty", label: "Qty", num: true, sort: r => r.qty, td: r => el("td", { class: "num", text: INT.format(r.qty) }) },
+      { key: "cost_each", label: "Paid each", num: true, sort: r => r.cost_each, td: r => el("td", { class: "num", text: r.cost_each ? money(r.cost_each) : "$0 pull" }) },
+      { key: "price", label: "Price", num: true, sort: r => r.price == null ? -1 : r.price, td: r => el("td", { class: "num", text: r.isSold ? "sold " + money(r.sold_price) : money(r.price) }) },
+      { key: "value", label: "Value", num: true, sort: r => r.value == null ? -1 : r.value, td: r => el("td", { class: "num nm", text: money(r.value) }) },
+      { key: "gain", label: "Gain", num: true, sort: r => r.gain == null ? -Infinity : r.gain, td: r => el("td", { class: "num" }, deltaNode(r.gain, true)) },
+      { key: "trend", label: "Trend", td: r => el("td", null, spark(r.hist)) },
+      { key: "price_date", label: "Price from", sort: r => r.price_date || "", td: r => el("td", { class: "meta nowrap" }, r.priced ? dayShort(r.price_date) + " · " + src(r.source) : "") },
+      { key: "flags", label: "", td: r => el("td", null, flags(r)) }];
+    function flags(r) {
+      const out = el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" });
+      if (r.isSold) out.append(el("span", { class: "tag", text: "sold " + day(r.sold_on) }));
+      else if (!r.priced) out.append(chip("neutral", "No price"));
+      if (r.stale_days) out.append(chip("warn", r.stale_days + " days old"));
+      if (r.raw_for_graded) out.append(chip("warn", "Ungraded price"));
+      if (r.note) out.append(el("span", { class: "tag", title: r.note, text: "note" }));
+      return out;
+    }
+    let filter = "all", sortKey = "value", dir = -1, q = "";
+    const search = el("input", { class: "search", type: "search", placeholder: "Search name, set, card id or note", "aria-label": "Search the collection" });
+    const fbar = el("div", { class: "chips", role: "group", "aria-label": "Filter", style: "display:flex;gap:6px;flex-wrap:wrap" });
+    const count = el("span", { class: "count" });
+    const btns = {};
+    for (const [k, label, fn] of FILTERS) {
+      const n = allRows.filter(fn).length;
+      if (!n && k !== "all") continue;
+      btns[k] = el("button", { class: "fbtn", type: "button", "aria-pressed": String(k === filter), onclick: () => { filter = k; draw(); } }, label + " " + n);
+      fbar.append(btns[k]);
+    }
+    const thead = el("tr");
+    for (const c of COLS) thead.append(el("th", { class: c.num ? "num" : null, scope: "col", "aria-sort": "none" },
+      c.sort ? el("button", { type: "button", onclick: () => { if (sortKey === c.key) dir = -dir; else { sortKey = c.key; dir = c.num ? -1 : 1; } draw(); } }, c.label) : c.label));
+    const tbody = el("tbody");
+    const table = el("table", { class: "tbl" }, el("thead", null, thead), tbody);
+    function draw() {
+      for (const [k, b] of Object.entries(btns)) b.setAttribute("aria-pressed", String(k === filter));
+      const fn = FILTERS.find(f => f[0] === filter)[2], col = COLS.find(c => c.key === sortKey);
+      const needle = q.trim().toLowerCase();
+      let list = allRows.filter(fn);
+      if (needle) list = list.filter(r => [r.name, r.set, r.item_id, r.note, r.grade, r.variant].join(" ").toLowerCase().includes(needle));
+      list.sort((a, b) => { const x = col.sort(a), y = col.sort(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+      [...thead.children].forEach((th, i) => th.setAttribute("aria-sort", COLS[i].key === sortKey ? (dir > 0 ? "ascending" : "descending") : "none"));
+      tbody.replaceChildren(...list.map(r => el("tr", null, COLS.map(c => c.td(r)))));
+      if (!list.length) tbody.append(el("tr", null, el("td", { colspan: COLS.length, class: "empty", text: "Nothing matches." })));
+      const val = list.reduce((a, r) => a + (r.value || 0), 0);
+      count.textContent = "Showing " + plural(list.length, "row") + " · " + money(val);
+    }
+    search.addEventListener("input", debounce(() => { q = search.value; draw(); }, 120));
+    setFilter = k => { if (btns[k]) { filter = k; draw(); } };
+    draw();
+    return section("collection", "Collection", "Everything in cards/collection.csv. Click a column to sort. Value is the newest market price: what copies trade for, not what you'd net after fees.",
+      el("div", { class: "card" }, el("div", { class: "tools" }, search, fbar, count), el("div", { class: "tbl-wrap" }, table)));
+  }
+
+  // ---------- stock ----------
+  function stockChip(s) {
+    const om = overMax(s);
+    switch (s.status) {
+      case "in_stock": return om ? chip("warn", "In stock · over your max") : chip("good", "In stock");
+      case "preorder": return om ? chip("warn", "Pre-order · over your max") : chip("good", "Pre-order open");
+      case "backorder": return chip("warn", "Backorder");
+      case "out_of_stock": return chip("neutral", "Sold out", "✕");
+      case "not_checked": return chip("neutral", "Not checked yet", "•");
+      default: return chip("neutral", "Unknown · check in browser", "?");
+    }
+  }
+  function stock() {
+    const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, ["Store", "Product", "Status", "Price", "Your max", "Checked", ""].map((h, i) => el("th", { class: i === 3 || i === 4 ? "num" : null, text: h })))));
+    const tb = el("tbody");
+    for (const s of D.stock.items) tb.append(el("tr", null, el("td", { class: "nm", text: s.store }), el("td", { text: s.name }), el("td", null, stockChip(s), s.note ? el("div", { class: "meta", text: s.note }) : null),
+      el("td", { class: "num", text: money(s.price) }), el("td", { class: "num", text: money(s.max_price) }), el("td", { class: "meta", text: when(s.checked_at) + (s.via ? " · " + s.via : "") }),
+      el("td", { class: "nowrap" }, s.url ? el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: "Open ↗" }) : null)));
+    if (!D.stock.items.length) tb.append(el("tr", null, el("td", { colspan: 7, class: "empty", text: "No product pages on the watch list." })));
+    t.append(tb);
+    return section("stock", "Stock watch", el("span", null, "The product pages card-stock checks. “Over your max” means the store's price is above the max you set (usually MSRP). To add a store, tell Claude ", say("watch <product> at <store>"), "."),
+      el("div", { class: "card" }, el("div", { class: "tbl-wrap" }, t)));
+  }
+
+  // ---------- drops ----------
+  const PRODUCT = { "etb": "Elite Trainer Box", "booster-box": "Booster box", "bundle": "Booster bundle", "collection": "Collection", "tin": "Tin", "blister": "Blister", "other": "Other" };
+  function drops() {
+    const bar = RS.worth_it_score;
+    const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, ["Release", "Product", "Type", "Score", "", "Source"].map(h => el("th", { text: h })))));
+    const tb = el("tbody");
+    for (const d of D.drops.drops) {
+      const sc = Math.max(0, Math.min(100, d.score || 0));
+      const status = buyable(d) ? chip("good", "Worth it", "★") : d.days != null && d.days < 0 ? chip("neutral", "Released") : chip("neutral", d.confirmed ? "Under your bar" : "Rumour · under your bar");
+      tb.append(el("tr", null,
+        el("td", { class: "nowrap" }, el("div", { class: "nm", text: day(d.release) }), el("div", { class: "meta", text: d.days == null ? "" : d.days < 0 ? "released" : d.days === 0 ? "today" : "in " + plural(d.days, "day") })),
+        el("td", null, el("div", { class: "nm", text: d.name }), d.why.length ? el("details", { class: "why" }, el("summary", { text: "Why this score" }), el("ul", null, d.why.map(w => el("li", { text: w })))) : null),
+        el("td", { class: "meta", text: (PRODUCT[d.product] || d.product) + (d.msrp ? " · MSRP " + money(d.msrp) : "") }),
+        el("td", null, el("div", { class: "score", title: "Score " + d.score + " of 100; your bar is " + bar },
+          el("div", { class: "score-track" }, el("div", { class: "score-fill", style: "width:" + sc + "%" }), el("div", { class: "score-mark", style: "left:" + bar + "%" })),
+          el("span", { class: "nm", text: String(d.score) }))),
+        el("td", null, status),
+        el("td", { class: "nowrap" }, d.source ? el("a", { href: d.source, target: "_blank", rel: "noopener noreferrer", text: "Source ↗" }) : null)));
+    }
+    t.append(tb);
+    return section("drops", "Upcoming drops", el("span", null, "Scored by card-scout. A drop is worth it at " + bar + " or more (the black tick) within " + RS.horizon_days + " days of release. Updated " + day(D.drops.updated) + "."),
+      el("div", { class: "card" }, el("div", { class: "tbl-wrap" }, t)));
+  }
+
+  // ---------- resale ----------
+  function resaleSec() {
+    const items = D.resale.items;
+    let only = true;
+    const note = el("p", { class: "note" });
+    const maxPts = items.reduce((a, r) => Math.max(a, r.points || 0), 0);
+    if (maxPts < RS.min_points && B.price_dates.length) {
+      const first = parseDay(B.price_dates[0]), ready = new Date(first.getTime() + (RS.min_points - 1) * 864e5);
+      note.textContent = "No signals yet: the rule needs " + RS.min_points + " daily prices per card and the most any card has is " + maxPts + ". The first signals can appear around " + fmtDay(ready) + ".";
+    } else note.textContent = "Sell when the price is at least +" + RS.min_gain_pct + "% over what you paid and has fallen " + RS.trail_pct + "% from its high. It sells on the way down, after the peak, never at the top.";
+    const toggle = el("button", { class: "fbtn", type: "button", "aria-pressed": "true", onclick: () => { only = !only; toggle.setAttribute("aria-pressed", String(only)); draw(); } }, "Only $" + floorUsd + " and up");
+    const count = el("span", { class: "count" });
+    const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, ["Card", "Signal", "Latest", "High", "Sells at", "Floor", "Gain", "Prices", "Why"].map((h, i) => el("th", { class: i >= 2 && i <= 7 ? "num" : null, text: h })))));
+    const tb = el("tbody"); t.append(tb);
+    const rank = r => r.action === "SELL" ? 0 : r.over_max_hold ? 1 : 2;
+    function draw() {
+      const list = items.filter(r => !only || (r.last != null && r.last >= floorUsd)).sort((a, b) => rank(a) - rank(b) || (b.last || 0) - (a.last || 0));
+      tb.replaceChildren(...list.map(r => el("tr", null,
+        el("td", null, el("div", { class: "cardcell" }, thumb(r.img), el("div", null, el("div", { class: "nm", text: r.name }), el("div", { class: "meta", text: (r.grade ? r.grade + " · " : "") + r.item_id + (r.qty > 1 ? " · ×" + INT.format(r.qty) : "") })))),
+        el("td", null, r.action === "SELL" ? chip("serious", "Sell signal") : r.over_max_hold ? chip("warn", "Review") : chip("neutral", "Hold")),
+        el("td", { class: "num nm", text: money(r.last) }), el("td", { class: "num", text: money(r.high) }), el("td", { class: "num", text: money(r.trigger) }),
+        el("td", { class: "num nowrap", text: r.cost ? money(r.floor) : "$0 pull" }), el("td", { class: "num" }, r.gain_pct == null ? el("span", { class: "muted", text: "—" }) : deltaNode(r.gain_pct)),
+        el("td", { class: "num nowrap", text: (r.points || 0) + " / " + r.min_points }),
+        el("td", { class: "meta", style: "max-width:340px", text: (r.points || 0) < r.min_points ? "needs " + plural(r.min_points - (r.points || 0), "more daily price") : (r.reasons || [])[0] || "" }))));
+      if (!list.length) tb.append(el("tr", null, el("td", { colspan: 9, class: "empty", text: "Nothing at $" + floorUsd + " or more." })));
+      count.textContent = plural(list.length, "item");
+    }
+    draw();
+    return section("resale", "Sell signals", el("span", null, "The trailing rule from card-resale, the same check /card-resale weekly reports. Nothing is listed or sold unless you say so: ask Claude ", say("what would I net on <card>?"), "."),
+      el("div", { class: "card" }, note, el("div", { class: "tools" }, toggle, count), el("div", { class: "tbl-wrap" }, t)));
+  }
+
+  // ---------- budget ----------
+  function budgetSec() {
+    const b = D.budget, r = b.rules, monthName = parseDay(b.month + "-01").toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    const spentPct = b.monthly_limit ? Math.min(100, b.spent_this_month / b.monthly_limit * 100) : 0;
+    const left = el("div", { class: "card" }, el("h3", { text: monthName }),
+      el("div", { class: "tile" }, el("div", { class: "big", text: money(b.remaining) }), el("div", { class: "small", text: "left of your " + money(b.monthly_limit) + " monthly limit" })),
+      el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": b.monthly_limit, "aria-valuenow": b.spent_this_month, "aria-label": "Spent this month" }, el("span", { style: "width:" + spentPct + "%" })),
+      el("div", { class: "small muted", text: money(b.spent_this_month) + " spent (buys minus refunds, tax included)" + (b.reserve ? " · keep back " + money(b.reserve) : "") }));
+    const rules = el("div", { class: "card" }, el("h3", { text: "Your rules" }), el("p", { class: "note", text: "card-budget checks every buy against these. Only you change them." }),
+      el("dl", { class: "kv" },
+        el("dt", { text: "Monthly limit" }), el("dd", { text: money(r.monthly_limit) }),
+        el("dt", { text: "Most per item" }), el("dd", { text: money(r.per_item_max) + " before tax" }),
+        el("dt", { text: "Most of one product" }), el("dd", { text: r.max_qty_per_product + " a month" }),
+        el("dt", { text: "Keep back" }), el("dd", { text: money(r.reserve) }),
+        el("dt", { text: "Sales tax" }), el("dd", { text: r.sales_tax_pct + "%" }),
+        el("dt", { text: "Pre-orders" }), el("dd", { text: r.allow_preorders ? "allowed" : "not allowed" }),
+        el("dt", { text: "Blocked" }), el("dd", { text: (r.blocked || []).length ? r.blocked.join(", ") : "nothing" })));
+    const todate = el("div", { class: "card" }, el("h3", { text: "To date" }), el("p", { class: "note", text: "From cards/ledger.csv. Cards still held count as neither profit nor loss." }),
+      el("dl", { class: "kv" },
+        el("dt", { text: "Bought" }), el("dd", { text: money(b.bought) }), el("dt", { text: "Sales" }), el("dd", { text: money(b.sales) }),
+        el("dt", { text: "Fees" }), el("dd", { text: money(b.fees) }), el("dt", { text: "Shipping" }), el("dd", { text: money(b.shipping) }),
+        el("dt", { text: "Profit on what sold" }), el("dd", null, deltaNode(b.profit_on_sold, true)), el("dt", { text: "Net cash" }), el("dd", null, deltaNode(b.net_cash, true))),
+      b.rows ? null : el("p", { class: "note", style: "margin:12px 0 0", text: "Nothing logged yet. Buys through card-snipe and sales through card-resale are logged for you." }));
+    const s = section("budget", "Budget", null, el("div", { class: "grid3" }, left, rules, todate));
+    if (b.recent && b.recent.length) {
+      const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, ["Date", "Type", "Item", "Qty", "Amount", "Store"].map((h, i) => el("th", { class: i === 3 || i === 4 ? "num" : null, text: h })))),
+        el("tbody", null, b.recent.map(x => el("tr", null, el("td", { text: day(x.date) }), el("td", { text: x.type }), el("td", { text: x.name || x.item_id }), el("td", { class: "num", text: x.qty || "" }), el("td", { class: "num", text: money(+x.amount) }), el("td", { text: x.store || "" })))));
+      s.append(el("div", { class: "card", style: "margin-top:14px" }, el("h3", { text: "Latest ledger entries" }), el("div", { class: "tbl-wrap" }, t)));
+    }
+    const open = (D.orders || []).filter(o => ["proposed", "ready", "confirmed"].includes(o.status));
+    if (open.length) {
+      const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, ["Order", "Product", "Store", "Qty", "Each", "Release", "Status"].map(h => el("th", { text: h })))),
+        el("tbody", null, open.map(o => el("tr", null, el("td", { class: "meta", text: o.id }), el("td", { class: "nm", text: o.name }), el("td", { text: o.store || "not chosen" }), el("td", { text: o.qty }), el("td", { text: money(o.price_each) }), el("td", { text: day(o.release) }), el("td", null, chip(o.status === "confirmed" ? "good" : "neutral", o.status))))));
+      s.append(el("div", { class: "card", style: "margin-top:14px" }, el("h3", { text: "Planned buys" }), el("p", { class: "note", text: "Nothing is bought until you type yes for that exact order." }), el("div", { class: "tbl-wrap" }, t)));
+    }
+    if ((D.listings || []).length) {
+      const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, ["Item", "Title", "Price", "Where", "Status"].map(h => el("th", { text: h })))),
+        el("tbody", null, D.listings.map(l => el("tr", null, el("td", { class: "meta", text: l.item_id }), el("td", { text: l.title }), el("td", { text: money(l.price) }), el("td", { text: l.marketplace }), el("td", { text: l.status })))));
+      s.append(el("div", { class: "card", style: "margin-top:14px" }, el("h3", { text: "Listings" }), el("div", { class: "tbl-wrap" }, t)));
+    }
+    return s;
+  }
+
+  // ---------- help ----------
+  function help() {
+    return el("footer", { id: "help" }, el("h2", { style: "color:var(--ink);font-size:17px", text: "How this page works" }),
+      el("ul", null,
+        el("li", null, "It's rebuilt from your files in cards/ each time you open the PokeHub app, and whenever you (or a scheduled run) tell Claude “rebuild PokeHub”."),
+        el("li", null, "It only shows things. To act, tell Claude in the app: ", say("snipe <product> at <store>"), " to plan a buy, ", say("what would I net on <card>?"), " to check a sale, ", say("add <card> to my binder"), ", or ", say("rebuild PokeHub"), "."),
+        el("li", null, "Nothing is bought, listed or sold without your typed yes for that exact order."),
+        el("li", null, "Prices: what /card-price and you recorded in cards/prices.csv (TCGplayer market prices via TCGdex, sold prices you entered). Market price is what copies trade for, not what you'd net. Card pictures load from TCGdex. Not financial advice.")),
+      el("p", null, "Built " + when(D.built_at) + " from " + plural(B.rows.length + B.unpriced.length + B.sold.length, "binder row") + "."));
+  }
+
+  app.append(overview(), collection(), stock(), drops(), resaleSec(), budgetSec(), help());
+})();
+</script>
+</body>
+</html>

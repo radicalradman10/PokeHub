@@ -7,13 +7,13 @@ import unittest
 from _load import ROOT
 
 SKILLS = ["card-scout", "card-stock", "card-snipe", "card-resale", "card-price", "card-grade",
-          "card-rarity", "card-collect", "card-fake", "card-ship", "card-budget"]
-ABOUT = ("11 Claude skills that find the rarest Pokémon card drops, track where they're in stock, line up "
-         "your order the second they release, and resell at the peak. Nothing is bought or sold without "
-         "your yes.")
+          "card-rarity", "card-collect", "card-fake", "card-ship", "card-budget", "pokehub"]
+ABOUT = ("12 Claude skills that find the rarest Pokémon card drops, track where they're in stock, line up "
+         "your order the second they release, resell at the peak, and show it all on one dashboard. Nothing "
+         "is bought or sold without your yes.")
 # skills that can lead to money moving carry the safety rule
 MONEY_PATH = ["card-snipe", "card-resale", "card-budget", "card-stock", "card-ship"]
-REPO = "https://github.com/Jakeschincariol/card-skill"
+REPO = "https://github.com/radicalradman10/PokeHub"
 
 
 def frontmatter(path):
@@ -47,7 +47,7 @@ def tools():
 
 
 class Repo(unittest.TestCase):
-    def test_eleven_skill_folders_at_the_root(self):
+    def test_twelve_skill_folders_at_the_root(self):
         found = sorted(d for d in os.listdir(ROOT)
                        if os.path.isfile(os.path.join(ROOT, d, "SKILL.md")))
         self.assertEqual(found, sorted(SKILLS))
@@ -92,7 +92,8 @@ class Repo(unittest.TestCase):
                   "pathlib", "random", "decimal", "fractions", "copy", "html.parser", "email", "gzip", "zlib",
                   "calendar", "dataclasses", "enum", "glob", "uuid", "socket", "ssl", "http", "locale",
                   "operator", "bisect", "contextlib", "traceback", "warnings", "xml", "base64", "struct",
-                  "difflib", "fnmatch", "numbers"}
+                  "difflib", "fnmatch", "numbers",
+                  "subprocess", "webbrowser", "ctypes"}   # pokehub opens a window and adds an app
         for s, path in tools():
             with open(path, encoding="utf-8") as fh:
                 tree = ast.parse(fh.read(), path)
@@ -125,14 +126,14 @@ class Repo(unittest.TestCase):
     def test_plugin_manifest_points_at_the_root_skills(self):
         with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
             plugin = json.load(fh)
-        self.assertEqual(plugin["name"], "card-skill")
+        self.assertEqual(plugin["name"], "pokehub")
         self.assertEqual(plugin["skills"], "./")
         self.assertEqual(plugin["description"], ABOUT)
         self.assertEqual(plugin["repository"], REPO)
         with open(os.path.join(ROOT, ".claude-plugin", "marketplace.json"), encoding="utf-8") as fh:
             market = json.load(fh)
-        self.assertEqual(market["name"], "card-skill")
-        self.assertEqual(market["plugins"][0]["name"], "card-skill")
+        self.assertEqual(market["name"], "pokehub")
+        self.assertEqual(market["plugins"][0]["name"], "pokehub")
         self.assertEqual(market["plugins"][0]["source"], "./")
 
     def test_example_json_files_parse(self):
@@ -144,11 +145,11 @@ class Repo(unittest.TestCase):
     def test_readme_carries_the_reel_copy(self):
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
             readme = " ".join(fh.read().split())
-        self.assertTrue(readme.startswith("# The Card skill"))
+        self.assertTrue(readme.startswith("# PokeHub"))
         for line in (ABOUT,
                      REPO + " install skill",
-                     "/plugin marketplace add Jakeschincariol/card-skill",
-                     "/plugin install card-skill@card-skill",
+                     "/plugin marketplace add radicalradman10/PokeHub",
+                     "/plugin install pokehub@pokehub",
                      "## Fine print",
                      "Not financial advice",
                      "not affiliated"):
@@ -159,7 +160,8 @@ class Repo(unittest.TestCase):
 
     def test_no_secrets_or_local_paths(self):
         bad = [re.compile(r"/Users/[a-z]"), re.compile(r"sk-ant-"), re.compile(r"gh[po]_[A-Za-z0-9]{20,}"),
-               re.compile(r"jakeschincariol@"), re.compile(r"claude-501")]
+               re.compile(r"jakeschincariol@"), re.compile(r"claude-501"),
+               re.compile(r"[A-Za-z]:\\Users\\(?!you\\)"), re.compile(r"/home/[a-z]")]   # Windows and Linux home folders
         for path in every_text_file(skip_self=True):
             with open(path, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()

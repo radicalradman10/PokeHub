@@ -100,6 +100,8 @@ def cents(x):
 
 
 def pct(x):
+    if x is None:  # no percentage for a $0 cost (pack pulls)
+        return "n/a"
     return ("%+.1f%%" % x).replace("+-", "-")
 
 

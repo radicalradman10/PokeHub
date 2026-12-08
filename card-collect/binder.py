@@ -55,7 +55,7 @@ FIELDS = ["item_id", "name", "kind", "set", "variant", "qty", "cost_each", "boug
 STATUSES = ("incoming", "held", "listed", "sold")
 SOURCE_PREF = ["tcgplayer-market", "ebay-sold", "user"]
 GRADED_RX = re.compile(r"^(PSA|BGS|CGC|SGC|TAG|ACE|BECKETT)\b", re.I)
-CARD_ID_RX = re.compile(r"^[A-Za-z0-9.]+-[A-Za-z0-9.]+$")
+CARD_ID_RX = re.compile(r"^[A-Za-z0-9.-]+-[A-Za-z0-9.]+$")  # set ids can hold hyphens: 30th-c-006, tk-dp-m-2
 SEALED_RX = re.compile(r"^sealed/[a-z0-9][a-z0-9-]*$")
 
 

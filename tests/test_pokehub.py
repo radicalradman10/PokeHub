@@ -1,0 +1,194 @@
+import csv
+import datetime
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+from _load import load, ROOT, FIX
+
+dash = load("pokehub", "pokehub")
+binder = load("card-collect", "binder")
+FX = os.path.join(FIX, "card-resale")
+CFG_PATH = os.path.join(ROOT, "card-budget", "config.example.json")
+TODAY = datetime.date(2026, 12, 7)
+
+
+def run(args):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = dash.main(args)
+    return code, out.getvalue(), err.getvalue()
+
+
+class Fixture(unittest.TestCase):
+    """The resale test binder in a temp folder: <tmp>/cards/..."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.d = os.path.join(self.tmp, "cards")
+        os.makedirs(self.d)
+        for f in ("collection.csv", "prices.csv", "drops.json", "ledger.csv"):
+            shutil.copy(os.path.join(FX, f), os.path.join(self.d, f))
+        shutil.copy(CFG_PATH, os.path.join(self.d, "config.json"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def config(self, **pokehub):
+        path = os.path.join(self.d, "config.json")
+        with open(path, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        cfg["pokehub"] = pokehub
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh)
+
+    def write(self, name, doc):
+        with open(os.path.join(self.d, name), "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+
+
+class Build(Fixture):
+    def test_totals_are_the_binders_own(self):
+        out, data = dash.build(self.d, today=TODAY)
+        self.assertEqual(out, os.path.join(self.tmp, "pokehub.html"))
+        self.assertTrue(os.path.isfile(out))
+        coll = binder.read_csv(os.path.join(self.d, "collection.csv"))
+        prices = binder.read_prices(os.path.join(self.d, "prices.csv"))
+        want = binder.valuation(coll, prices, TODAY)["totals"]
+        t = data["binder"]["totals"]
+        self.assertEqual((t["rows"], t["cost"], t["value"]), (4, want["cost"], want["value"]))
+        self.assertEqual((t["value"], t["gain"]), (1675.9, 432.92))
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.endswith(".tmp")], [])
+
+    def test_value_history_is_one_point_per_price_day(self):
+        _, data = dash.build(self.d, today=TODAY)
+        with open(os.path.join(self.d, "prices.csv"), encoding="utf-8") as fh:
+            days = sorted(set(r["date"] for r in csv.DictReader(fh)))
+        vh = data["binder"]["value_history"]
+        self.assertEqual([d for d, _ in vh], days)
+        self.assertEqual(vh[-1], ["2026-12-02", 1675.9])
+        self.assertEqual(data["binder"]["by_set"][0]["set"], "Prismatic Evolutions")
+
+    def test_sell_signals_come_from_the_resale_rule(self):
+        _, data = dash.build(self.d, today=TODAY)
+        act = dict((i["item_id"], i["action"]) for i in data["resale"]["items"])
+        self.assertEqual(act["sv08.5-161"], "SELL")
+        self.assertEqual(act["sv08.5-167"], "HOLD")
+        umb = [i for i in data["resale"]["items"] if i["item_id"] == "sv08.5-161"][0]
+        self.assertEqual((umb["last"], umb["high"]), (1077.81, 1214.5))
+        self.assertEqual(data["resale"]["report_floor"], 50.0)
+
+    def test_the_sell_floor_comes_from_config(self):
+        self.config(sell_signal_floor=500)
+        _, data = dash.build(self.d, today=TODAY)
+        self.assertEqual(data["resale"]["report_floor"], 500.0)
+
+    def test_movers_over_the_week(self):
+        _, data = dash.build(self.d, today=TODAY)
+        m = data["movers"]
+        self.assertEqual(m["since"], "2026-11-24")
+        self.assertEqual([x["item_id"] for x in m["up"]], ["sealed/delta-reign-etb"])
+        self.assertEqual([x["item_id"] for x in m["down"]], ["sv08.5-161"])
+
+    def test_released_drops_carry_negative_days(self):
+        _, data = dash.build(self.d, today=TODAY)
+        days = dict((d["id"], d["days"]) for d in data["drops"]["drops"])
+        self.assertEqual(days["delta-reign-pokemon-center-etb"], -31)
+        self.assertEqual(days["pokemon-day-2027-collection"], 53)
+        self.assertEqual(data["drops"]["drops"][-1]["id"], "delta-reign-pokemon-center-etb")
+
+    def test_watched_pages_show_before_their_first_check(self):
+        self.write("watch.json", {"items": [
+            {"drop_id": "d1", "name": "ETB", "store": "Shop A", "url": "https://a.example/etb", "max_price": 49.99},
+            {"drop_id": "d1", "name": "ETB", "store": "Shop B", "url": "https://b.example/etb", "max_price": 49.99}]})
+        self.write("stock.json", {"checked": "2026-12-07T09:00:00-05:00", "results": [
+            {"url": "https://a.example/etb", "store": "Shop A", "name": "ETB", "status": "in_stock", "price": 59.99}]})
+        _, data = dash.build(self.d, today=TODAY)
+        got = [(s["store"], s["status"], s["price"], s["max_price"]) for s in data["stock"]["items"]]
+        self.assertEqual(got, [("Shop A", "in_stock", 59.99, 49.99), ("Shop B", "not_checked", None, 49.99)])
+
+    def test_card_pictures_come_from_the_lookup_cache(self):
+        os.makedirs(os.path.join(self.d, "cache"))
+        self.write(os.path.join("cache", "collect-card-sv08.5-161.json"),
+                   {"id": "sv08.5-161", "image": "https://assets.tcgdex.net/en/sv/sv08.5/161"})
+        _, data = dash.build(self.d, today=TODAY)
+        umb = [r for r in data["binder"]["rows"] if r["item_id"] == "sv08.5-161"][0]
+        self.assertEqual(umb["img"], "https://assets.tcgdex.net/en/sv/sv08.5/161/low.webp")
+
+    def test_a_name_cannot_close_the_script(self):
+        path = os.path.join(self.d, "collection.csv")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("Eevee ex", "Eevee </script><img src=x onerror=alert(1)>", 1))
+        out, _ = dash.build(self.d, today=TODAY)
+        with open(os.path.join(dash.HERE, "template.html"), encoding="utf-8") as fh:
+            template = fh.read()
+        with open(out, encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertEqual(page.lower().count("</script>"), template.lower().count("</script>"))
+        self.assertIn("Eevee <\\/script>", page)
+
+    def test_a_wrong_total_writes_nothing(self):
+        fake = types.SimpleNamespace(**vars(binder))
+        real = binder.valuation
+
+        def off_by_a_dollar(coll, prices, today):
+            v = real(coll, prices, today)
+            v["totals"]["value"] += 1
+            return v
+        fake.valuation = off_by_a_dollar
+        with self.assertRaises(dash.DashError):
+            dash.binder_section(fake, self.d, TODAY, {})
+
+    def test_it_needs_the_rest_of_the_pack(self):
+        pack = dash.PACK
+        dash.PACK = self.tmp
+        try:
+            with self.assertRaises(dash.DashError) as cm:
+                dash.build(self.d, today=TODAY)
+        finally:
+            dash.PACK = pack
+        self.assertIn("whole PokeHub pack", str(cm.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "pokehub.html")))
+
+
+class Cli(Fixture):
+    def test_build_says_what_it_wrote(self):
+        out = os.path.join(self.tmp, "page.html")
+        code, text, _ = run(["build", "--dir", self.d, "--out", out, "--today", "2026-12-07"])
+        self.assertEqual(code, 0)
+        self.assertIn("4 priced rows, value $1,675.90, 0 unpriced", text)
+        self.assertTrue(os.path.isfile(out))
+        code, text, _ = run(["build", "--dir", self.d, "--out", out, "--today", "2026-12-07", "--json"])
+        self.assertEqual(json.loads(text)["today"], "2026-12-07")
+
+    def test_no_binder_yet(self):
+        code, _, err = run(["build", "--dir", os.path.join(self.tmp, "empty")])
+        self.assertEqual(code, 1)
+        self.assertIn("/card-collect", err)
+        code, _, err = run(["install", "--dir", os.path.join(self.tmp, "empty"), "--dry-run"])
+        self.assertEqual(code, 1)
+
+    def test_install_dry_run_changes_nothing(self):
+        code, text, _ = run(["install", "--dir", self.d, "--dry-run"])
+        self.assertEqual(code, 0)
+        plan = dash.shortcut_plan(self.d)
+        self.assertIn("Would create " + plan["path"], text)
+        self.assertIn('open --dir "%s"' % os.path.abspath(self.d), plan["args"])
+        self.assertIn(os.path.join("pokehub", "pokehub.py"), plan["args"])
+        self.assertEqual(plan["kind"], {"win32": "windows-shortcut", "darwin": "mac-app"}.get(sys.platform, "linux-desktop"))
+
+    def test_the_template_holds_one_data_marker(self):
+        with open(os.path.join(dash.HERE, "template.html"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().count("/*__DATA__*/null"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
