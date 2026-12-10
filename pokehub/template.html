@@ -290,6 +290,9 @@ const D = /*__DATA__*/null;
   "use strict";
   const app = document.getElementById("app");
   if (!D) { app.textContent = "No data yet: build this page with  python3 pokehub/pokehub.py build  from the folder that holds cards/."; return; }
+  // the phone copy is a Claude page, and claude.ai keeps #settings for itself: its Settings tab is #rules
+  const SET_ID = D.phone ? "rules" : "settings";
+  if (D.phone) for (const a of document.querySelectorAll('nav.jump a[href="#settings"]')) a.setAttribute("href", "#rules");
   // older iPhones and iPads (Safari before 14) lack replaceChildren
   if (!Element.prototype.replaceChildren) Element.prototype.replaceChildren = function () { while (this.firstChild) this.removeChild(this.firstChild); this.append.apply(this, arguments); };
 
@@ -822,7 +825,7 @@ const D = /*__DATA__*/null;
       el("div", { class: "small muted", text: money(b.spent_this_month) + " spent · tax included" + (b.reserve ? " · keep back " + money(b.reserve) : "") }));
     const mp = r.max_price_by_type || {}, PT = Object.keys(mp);
     const each = PT.map(t => mp[t] != null ? mp[t] : r.per_item_max).concat([r.per_item_max]);
-    const rules = el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: "Your rules" }), el("a", { class: "meta", href: "#settings", text: "Change in Settings →" })),
+    const rules = el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: "Your rules" }), el("a", { class: "meta", href: "#" + SET_ID, text: "Change in Settings →" })),
       el("dl", { class: "kv" },
         el("dt", { text: "Monthly limit" }), el("dd", { text: money(r.monthly_limit) }),
         // only the types whose rule differs from "everything else" are named
@@ -937,7 +940,7 @@ const D = /*__DATA__*/null;
   function settingsSec() {
     const S = D.settings;
     const about = el("span", null, "Every rule the skills follow, from cards/config.json and cards/watch.json. A price rule stops a buy: a product is worth buying only at or under its type's max, before tax, and a store page's own max applies too (the lower wins). Saving keeps the old files as .bak. Changes here only happen when you press Save, and only when PokeHub is opened from its app.");
-    if (!S) return section("settings", "Settings", about, el("div", { class: "card" }, el("p", { class: "empty", text: "No settings yet: rebuild PokeHub." })));
+    if (!S) return section(SET_ID, "Settings", about, el("div", { class: "card" }, el("p", { class: "empty", text: "No settings yet: rebuild PokeHub." })));
     const token = D.edit && D.edit.token;
     const KIND = {};
     for (const g of SET_GROUPS) for (const f of g.fields) KIND[f[0]] = f[1];
@@ -1034,7 +1037,7 @@ const D = /*__DATA__*/null;
       for (const f of syncs) f();
       note.replaceChildren();
       note.hidden = !!token && !helperDown;
-      if (!token) note.append(ico("neutral"), "Open PokeHub from its app to change these.");
+      if (!token) note.append(ico("neutral"), D.phone ? "Change these in PokeHub on your computer, or ask Claude." : "Open PokeHub from its app to change these.");
       else if (helperDown) note.append(ico("warn"), "PokeHub's helper stopped. Reopen PokeHub from its app to change these.");
       msg.replaceChildren();
       if (barMsg) msg.append(ico(barMsg.kind), barMsg.text);
@@ -1098,7 +1101,7 @@ const D = /*__DATA__*/null;
       document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
       addEventListener("beforeunload", e => { if (!leaving && changed().length) { e.preventDefault(); e.returnValue = ""; } });
     }
-    const s = section("settings", "Settings", about, note, group(first), el("div", { class: "sgrid" }, rest.map(group)), pages, bar);
+    const s = section(SET_ID, "Settings", about, note, group(first), el("div", { class: "sgrid" }, rest.map(group)), pages, bar);
     apply();
     return s;
   }

@@ -285,5 +285,151 @@ class Cli(Fixture):
             self.assertNotIn(newer, page)
 
 
+WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x00" * 8
+
+
+class Phone(Fixture):
+    """build --phone: a folder for a private Claude page on iPhone and iPad."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.d, "cache"))
+        for cid, path in (("sv08.5-161", "sv/sv08.5/161"), ("sv08.5-167", "sv/sv08.5/167"), ("me06-138", "me/me06/138")):
+            self.write(os.path.join("cache", "collect-card-%s.json" % cid),
+                       {"id": cid, "image": "https://assets.tcgdex.net/en/" + path})
+        self.out = os.path.join(self.tmp, "phone")
+        self.asked = []
+
+    def fetch(self, url):
+        self.asked.append(url)
+        return WEBP + url.encode()
+
+    def phone(self, fetch=None, **kw):
+        return dash.build_phone(self.d, self.out, TODAY, fetch=fetch or self.fetch, **kw)
+
+    def page(self):
+        with open(os.path.join(self.out, "index.html"), encoding="utf-8") as fh:
+            return fh.read()
+
+    def img(self, data, item_id):
+        return [r for r in data["binder"]["rows"] if r["item_id"] == item_id][0]["img"]
+
+    def test_the_folder_holds_the_page_and_its_pictures(self):
+        man, data = self.phone()
+        self.assertEqual(man["files"][0], "index.html")
+        self.assertEqual(len(man["files"]), 4)                      # the page and three card pictures
+        for f in man["files"]:
+            self.assertTrue(os.path.isfile(os.path.join(self.out, f)), f)
+        umb = self.img(data, "sv08.5-161")
+        self.assertTrue(umb.startswith("pics/") and umb.endswith(".webp"), umb)
+        self.assertIn(umb, man["files"])
+        with open(os.path.join(self.out, umb), "rb") as fh:
+            self.assertEqual(fh.read(), WEBP + b"https://assets.tcgdex.net/en/sv/sv08.5/161/low.webp")
+        page = self.page()
+        self.assertNotIn("assets.tcgdex.net", page)                 # a Claude page blocks outside pictures
+        self.assertIn('"phone":true', page)
+        self.assertIn('"edit":null', page)                          # read only, never a token
+        self.assertIn('<meta name="claude:search"', page)
+
+    def test_pictures_are_fetched_once(self):
+        self.phone()
+        self.assertEqual(len(self.asked), 3)
+
+        def no_network(url):
+            raise AssertionError("fetched " + url)
+        man, _ = self.phone(fetch=no_network)
+        self.assertEqual(man["pictures"]["cached"], 3)
+        self.assertEqual(len(man["files"]), 4)
+
+    def test_only_the_most_wanted_pictures_ship(self):
+        man, data = self.phone(limit=1)
+        self.assertEqual(man["files"], ["index.html", self.img(data, "sv08.5-161")])      # the most valuable
+        others = [r["img"] for r in data["binder"]["rows"] if r["item_id"] != "sv08.5-161"]
+        self.assertEqual(set(others), {""})                          # the page shows its placeholder
+
+    def test_a_blocked_host_stops_the_fetching(self):
+        def blocked(url):
+            self.asked.append(url)
+            raise dash.Blocked("assets.tcgdex.net answered HTTP 429")
+        man, _ = self.phone(fetch=blocked)
+        self.assertEqual(len(self.asked), 1)                         # no retries, no next picture
+        self.assertEqual(man["files"], ["index.html"])
+        self.assertIn("429", man["pictures"]["blocked"])
+        self.assertEqual(man["pictures"]["failed"], 3)
+
+    def test_something_that_is_not_a_picture_is_dropped(self):
+        man, data = self.phone(fetch=lambda url: b"<html>not found</html>")
+        self.assertEqual(man["files"], ["index.html"])
+        self.assertEqual(self.img(data, "sv08.5-161"), "")
+        self.assertEqual(glob_pics(self.d), [])                      # and never cached
+
+    def test_only_tcgdex_pictures_are_fetched(self):
+        self.write(os.path.join("cache", "collect-card-me06-138.json"), {"id": "me06-138", "image": "https://example.com/x"})
+        self.phone()
+        self.assertEqual(len(self.asked), 2)
+        self.assertTrue(all(u.startswith("https://assets.tcgdex.net/") for u in self.asked))
+
+    def test_pictures_no_longer_shown_are_removed(self):
+        os.makedirs(os.path.join(self.out, "pics"))
+        old = os.path.join(self.out, "pics", "old.webp")
+        open(old, "wb").close()
+        mine = os.path.join(self.out, "notes.txt")
+        open(mine, "w").close()
+        self.phone()
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(mine))                        # it only clears its own pictures
+
+    def test_settings_moves_off_the_address_claude_keeps(self):
+        # claude.ai keeps #settings for itself, so the phone page's Settings tab is #rules
+        self.phone()
+        page = self.page()
+        self.assertIn('const SET_ID = D.phone ? "rules" : "settings";', page)
+        self.assertIn("Change these in PokeHub on your computer, or ask Claude.", page)
+
+    def test_the_default_folder_sits_next_to_cards(self):
+        self.assertEqual(dash.default_phone_out(self.d), os.path.join(self.tmp, "pokehub-phone"))
+
+    def test_the_cli_lists_the_files_to_publish(self):
+        real = dash.http_get
+        dash.http_get = self.fetch
+        try:
+            args = ["build", "--phone", "--dir", self.d, "--out", self.out, "--today", "2026-12-07"]
+            code, text, _ = run(args + ["--json"])
+            self.assertEqual(code, 0)
+            man = json.loads(text)
+            self.assertEqual(man["folder"], os.path.abspath(self.out))
+            self.assertEqual(len(man["files"]), 4)
+            code, text, _ = run(args)
+            self.assertEqual(code, 0)
+            self.assertIn("index.html and 3 card pictures", text)
+        finally:
+            dash.http_get = real
+
+
+def glob_pics(data_dir):
+    return sorted(f for f in os.listdir(os.path.join(data_dir, "cache")) if f.startswith("pokehub-pic-"))
+
+
+class Door(unittest.TestCase):
+    """The one network call: card pictures for build --phone."""
+
+    def test_a_403_or_429_is_a_block(self):
+        import urllib.error
+        real, pause = dash.urllib.request.urlopen, dash.PIC_PAUSE
+        seen = []
+
+        def refuse(req, timeout=None):
+            seen.append((req.get_header("User-agent"), timeout))
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+        dash.urllib.request.urlopen, dash.PIC_PAUSE = refuse, 0
+        try:
+            with self.assertRaises(dash.Blocked):
+                dash.http_get("https://assets.tcgdex.net/en/sv/sv08.5/161/low.webp")
+        finally:
+            dash.urllib.request.urlopen, dash.PIC_PAUSE = real, pause
+        self.assertIn("card-skill/1.0", seen[0][0])
+        self.assertEqual(seen[0][1], 20)
+
+
 if __name__ == "__main__":
     unittest.main()

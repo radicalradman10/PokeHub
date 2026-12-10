@@ -28,6 +28,7 @@ from it. The one thing it writes is your rules: the Settings tab saves them to
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/pokehub.py" build                 # write pokehub.html next to cards/
+python3 "${CLAUDE_SKILL_DIR}/pokehub.py" build --phone         # write pokehub-phone/ for iPhone and iPad
 python3 "${CLAUDE_SKILL_DIR}/pokehub.py" open                  # build, then open it in its own window
 python3 "${CLAUDE_SKILL_DIR}/pokehub.py" install [--dry-run]   # add the PokeHub app to this computer
 python3 "${CLAUDE_SKILL_DIR}/pokehub.py" uninstall             # take that app away again
@@ -36,6 +37,8 @@ python3 "${CLAUDE_SKILL_DIR}/pokehub.py" serve                 # the helper `ope
 
 Every command takes `--dir` (default `cards`). `build` also takes `--out PATH`,
 `--today YYYY-MM-DD` and `--json` (print the page's data instead of a summary).
+`build --phone` writes the phone folder instead (`--out` names the folder;
+`--json` prints the files in it).
 On Windows run Python as `python` (or `py`) if `python3` is not found.
 
 ## What it reads and writes
@@ -50,6 +53,8 @@ On Windows run Python as `python` (or `py`) if `python3` is not found.
 | `cards/orders.json`, `cards/listings/*.json` | proposed orders and listing drafts (card-resale, card-snipe) |
 | `cards/cache/collect-card-*.json` | the card pictures' addresses, from card-collect's TCGdex lookups |
 | `pokehub.html` (next to `cards/`) | the page it writes; it holds your data, so keep it out of anything you share |
+| `pokehub-phone/` (next to `cards/`) | `build --phone`: `index.html` and `pics/`, the same data, for a private Claude page |
+| `cards/cache/pokehub-pic-*.webp` | card pictures `build --phone` fetched from TCGdex, kept so each is fetched once |
 | `cards/state/pokehub-app.log` | a line for each open, helper start and stop, and save (the last 200) |
 
 It needs the other skills next to it (`../card-collect/binder.py`,
@@ -167,7 +172,8 @@ added.
 3. On a schedule: add `pokehub.py build` as the last step of the daily
    /card-price run or the Monday /card-resale run, so the page is fresh when
    they open it. A scheduled run never buys, lists or sells.
-4. Explain what the page shows in plain words when asked. To act on anything
+4. "PokeHub on my phone": see "On iPhone and iPad" below.
+5. Explain what the page shows in plain words when asked. To act on anything
    it shows, use the skill that owns it: /card-snipe to plan a buy, /card-resale
    to check a sale, /card-collect to add a card.
 
@@ -193,6 +199,23 @@ $1,214.50) and a review for Eevee ex (held 645 days). The Delta Reign Pokémon
 Center ETB is marked worth it in the file but released on 2026-11-06, so it is
 listed under Drops as released and not as worth buying.
 
+## On iPhone and iPad
+
+The app needs Python, so it runs on a computer. For an iPhone or iPad,
+`build --phone` writes `pokehub-phone/`: the same page, read only, with the
+card pictures it shows in `pics/` (the 12 most valuable, the movers, the sell
+signals, then by value, 60 at most; the rest show a blank card). A Claude page
+loads no outside pictures, so they travel with it: each one is fetched from
+TCGdex once, with a pause between fetches, and an HTTP 403 or 429 stops the
+fetching (no retries). Settings is at `#rules` there, because claude.ai keeps
+`#settings`.
+
+Only with the user's yes, Claude publishes the folder as a private page on
+their own Claude account (`index.html` plus the `pics/` files), which they open
+in the Claude app or at claude.ai. To keep it fresh, a scheduled run can rebuild
+the folder and republish it. Publishing is Claude's step, never this script's,
+and Claude never changes who can see the page: sharing it is the user's choice.
+
 ## What it never does
 
 - Never buys, lists, sells or reserves anything, and never asks for a yes.
@@ -200,7 +223,8 @@ listed under Drops as released and not as worth buying.
   only your rules. Buying goes through /card-snipe and your yes.
 - Never fetches prices or stock. It shows what the other skills recorded.
 - Never sends your data anywhere. The page and its helper stay on your
-  computer (127.0.0.1); only the card pictures are loaded from TCGdex.
+  computer (127.0.0.1); only the card pictures are loaded from TCGdex. The
+  phone folder goes only where you tell Claude to publish it.
 
 ## Fine print
 

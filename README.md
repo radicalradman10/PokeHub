@@ -177,6 +177,7 @@ python3 card-fake/fakecheck.py number "161/131" --set sv08.5       # can this ca
 python3 card-ship/ship.py pack --value 1250                        # how to ship it
 python3 card-budget/budget.py status                               # spent, left, profit
 python3 pokehub/pokehub.py open                                    # build the page, open it in its own window
+python3 pokehub/pokehub.py build --phone                           # a copy for a private Claude page on iPhone and iPad
 ```
 
 ```bash

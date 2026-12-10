@@ -2,13 +2,16 @@
 """PokeHub: one page for the whole card-skill pack, and an app that opens it.
 
     python3 pokehub.py build [--dir cards] [--out PATH]   # write pokehub.html (no network)
+    python3 pokehub.py build --phone [--dir cards]        # write pokehub-phone/ for a private Claude page
     python3 pokehub.py open [--dir cards]                 # build, then open it in its own window
     python3 pokehub.py install [--dir cards] [--dry-run]  # add a "PokeHub" app to your computer
     python3 pokehub.py uninstall [--dry-run]              # take that app away again
 
 Read only: it reads cards/ with the pack's own code (card-collect, card-resale, card-budget) and
-writes one HTML file next to the data folder. It never fetches anything, never buys, lists or sells,
-and never changes a card file. The page loads card pictures from TCGdex when you open it.
+writes one HTML file next to the data folder. It never buys, lists or sells, and never changes a
+card file. The page loads card pictures from TCGdex when you open it. The one network call is
+build --phone: a Claude page can't load outside pictures, so it fetches the pictures it shows from
+TCGdex once (cards/cache/pokehub-pic-*.webp) and puts them in the folder beside the page.
 
 Config (cards/config.json, optional): pokehub.sell_signal_floor (default 50): the sell-signal
 list starts filtered to items worth at least this much.
@@ -32,6 +35,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,10 +47,22 @@ HISTORY_DAYS = 180
 MOVER_DAYS = 7
 MOVER_MIN_PRICE = 5.0
 NO_WINDOW = 0x08000000                             # Windows CREATE_NO_WINDOW
+PHONE_PICTURES = 60                                # card pictures the phone page carries, most wanted first
+PIC_HOST = "https://assets.tcgdex.net/"            # the only place pictures are fetched from
+PIC_MAX_BYTES = 300 * 1024
+PIC_PAUSE = 0.25                                   # seconds between picture fetches
+UA = "card-skill/1.0 (pokehub)"
+SEARCH_NOTE = ("PokeHub, a Pokemon card collection dashboard: binder value over time, the most valuable cards "
+               "with pictures, price movers, store stock, upcoming drops with scores, sell signals, budget and "
+               "buying rules, one tab each. A read-only copy of the PokeHub app for phone and tablet.")
 
 
 class DashError(Exception):
     pass
+
+
+class Blocked(DashError):
+    """The picture host answered 403 or 429: no more fetching this run."""
 
 
 def _load(name, rel):
@@ -320,7 +337,7 @@ def collect(data_dir, today, now=None):
             "listings": listings_section(data_dir), "settings": settings_current(data_dir)}
 
 
-def render(data, edit=None):
+def render(data, edit=None, phone=False):
     """The page. `edit` ({"token": ...}) only in the copy the helper serves, never in the file."""
     data = dict(data, edit=edit)
     with open(os.path.join(HERE, "template.html"), encoding="utf-8") as fh:
@@ -330,6 +347,11 @@ def render(data, edit=None):
     marker = "/*__DATA__*/null"
     if page.count(marker) != 1:
         raise DashError("template.html must hold the data marker exactly once")
+    if phone:
+        title = "<title>PokeHub</title>"
+        if page.count(title) != 1:
+            raise DashError("template.html must hold %s exactly once" % title)
+        page = page.replace(title, title + '\n<meta name="claude:search" content="%s">' % SEARCH_NOTE, 1)
     return page.replace(marker, blob, 1)
 
 
@@ -343,6 +365,138 @@ def build(data_dir, out=None, today=None):
         fh.write(page)
     os.replace(tmp, out)
     return out, data
+
+
+# ---------------------------------------------------------------- the phone copy (build --phone)
+#
+# A folder for a private Claude page you open on iPhone and iPad: index.html (the same page, read
+# only, Settings at #rules because claude.ai keeps #settings) and pics/, the card pictures it shows.
+# A Claude page loads no outside pictures, so they travel with it. Claude publishes the folder to
+# your own account when you ask; this code only writes it.
+
+def default_phone_out(data_dir):
+    return os.path.join(os.path.dirname(os.path.abspath(data_dir)), "pokehub-phone")
+
+
+def http_get(url):
+    """GET a card picture and return the body. The only network call in this tool."""
+    time.sleep(PIC_PAUSE)
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "image/webp"})
+    host = url.split("/")[2]
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.read(PIC_MAX_BYTES + 1)
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429):
+            raise Blocked("%s answered HTTP %d: no more pictures this run (no retries)" % (host, e.code))
+        raise DashError("HTTP %d for %s" % (e.code, url))
+    except (urllib.error.URLError, OSError) as e:
+        raise DashError("could not reach %s: %s" % (host, getattr(e, "reason", e)))
+
+
+def _is_webp(body):
+    return isinstance(body, bytes) and len(body) <= PIC_MAX_BYTES and body[:4] == b"RIFF" and body[8:12] == b"WEBP"
+
+
+def _pic_key(url):
+    return hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
+
+
+def _write_bytes(path, body):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "wb") as fh:
+        fh.write(body)
+    os.replace(tmp, path)
+
+
+def phone_picks(data, limit):
+    """The pictures the phone page carries: the 12 most valuable, the movers, the sell signals, then by value."""
+    by_value = sorted(data["binder"]["rows"], key=lambda r: -(r.get("value") or 0))
+    want = [r.get("img") for r in by_value[:12]]
+    want += [m.get("img") for m in data["movers"]["up"] + data["movers"]["down"]]
+    want += [i.get("img") for i in data["resale"]["items"] if i.get("action") == "SELL"]
+    want += [r.get("img") for r in by_value[12:]]
+    out = []
+    for url in want:
+        if len(out) >= limit:
+            break
+        if url and url.startswith(PIC_HOST) and url not in out:
+            out.append(url)
+    return out
+
+
+def phone_pictures(data, data_dir, fetch, limit=None):
+    """{url: picture bytes} for phone_picks, from the cache or fetched once; and what happened."""
+    cache = os.path.join(data_dir, "cache")
+    got, rep = {}, {"fetched": 0, "cached": 0, "failed": 0, "blocked": None}
+    for url in phone_picks(data, PHONE_PICTURES if limit is None else limit):
+        path = os.path.join(cache, "pokehub-pic-%s.webp" % _pic_key(url))
+        body = None
+        if os.path.isfile(path):
+            with open(path, "rb") as fh:
+                body = fh.read()
+            if _is_webp(body):
+                rep["cached"] += 1
+            else:
+                body = None
+        if body is None:
+            if rep["blocked"]:
+                rep["failed"] += 1
+                continue
+            try:
+                body = fetch(url)
+            except Blocked as e:
+                rep["blocked"], rep["failed"] = str(e), rep["failed"] + 1
+                continue
+            except DashError:
+                rep["failed"] += 1
+                continue
+            if not _is_webp(body):
+                rep["failed"] += 1
+                continue
+            os.makedirs(cache, exist_ok=True)
+            _write_bytes(path, body)
+            rep["fetched"] += 1
+        got[url] = body
+    return got, rep
+
+
+def _swap_pics(node, names):
+    """Every "img" in the page's data: its file in pics/, or "" (the page's placeholder)."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "img" and isinstance(v, str):
+                node[k] = names.get(v, "")
+            else:
+                _swap_pics(v, names)
+    elif isinstance(node, list):
+        for v in node:
+            _swap_pics(v, names)
+
+
+def build_phone(data_dir, out=None, today=None, fetch=None, limit=None):
+    """Write the phone folder. -> ({"folder", "files", "pictures"}, the page's data)"""
+    today = today or datetime.date.today()
+    data = collect(data_dir, today)
+    out = os.path.abspath(out or default_phone_out(data_dir))
+    got, rep = phone_pictures(data, data_dir, fetch or http_get, limit)
+    names = dict((url, "pics/%s.webp" % _pic_key(url)) for url in got)
+    data = copy.deepcopy(data)
+    _swap_pics(data, names)
+    data["phone"] = True
+    page = render(data, phone=True)
+    pics = os.path.join(out, "pics")
+    os.makedirs(pics, exist_ok=True)
+    keep = set()
+    for url, body in got.items():
+        name = names[url].split("/", 1)[1]
+        keep.add(name)
+        _write_bytes(os.path.join(pics, name), body)
+    for f in os.listdir(pics):
+        if f.endswith(".webp") and f not in keep:
+            os.remove(os.path.join(pics, f))
+    _write_bytes(os.path.join(out, "index.html"), page.encode("utf-8"))
+    return {"folder": out, "files": ["index.html"] + sorted("pics/" + n for n in keep), "pictures": rep}, data
 
 
 # ---------------------------------------------------------------- settings (the Settings tab)
@@ -950,6 +1104,9 @@ def main(argv=None):
         if name == "build":
             p.add_argument("--today", help="YYYY-MM-DD (default: today)")
             p.add_argument("--json", action="store_true", help="print the page's data instead of a summary")
+            p.add_argument("--phone", action="store_true",
+                           help="write a folder for a private Claude page on iPhone and iPad instead (default "
+                                "pokehub-phone/ next to the data folder; fetches card pictures from TCGdex once)")
         if name in ("install", "uninstall"):
             p.add_argument("--dry-run", action="store_true", help="say what would change, change nothing")
     a = ap.parse_args(argv)
@@ -959,6 +1116,17 @@ def main(argv=None):
     try:
         if a.cmd == "build":
             today = datetime.date(*[int(x) for x in a.today.split("-")]) if a.today else None
+            if a.phone:
+                man, _ = build_phone(a.dir, a.out, today)
+                if a.json:
+                    print(json.dumps(man, indent=1, ensure_ascii=False))
+                else:
+                    p = man["pictures"]
+                    print("Wrote %s: index.html and %d card pictures (%d fetched, %d already here, %d without a picture)"
+                          % (man["folder"], len(man["files"]) - 1, p["fetched"], p["cached"], p["failed"]))
+                    if p["blocked"]:
+                        print(p["blocked"])
+                return 0
             out, data = build(a.dir, a.out, today)
             if a.json:
                 print(json.dumps(data, indent=1, ensure_ascii=False, default=str))
