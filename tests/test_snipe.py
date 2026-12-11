@@ -94,12 +94,14 @@ class Plan(Base):
         self.assertEqual(o["status"], "proposed")
         self.assertIn("store limit: Best Buy allows 2 per customer, the plan says 3", o["problems"])
 
-    def test_max_price_from_the_watch_list(self):
+    def test_a_pages_old_max_is_not_a_limit(self):
+        # your price rules decide (Settings); a max_price left in watch.json from before counts for nothing
         with open(os.path.join(self.d, "watch.json"), "w") as fh:
             json.dump({"items": [{"drop_id": "pokemon-day-2027-collection", "name": "x", "store": "Pokémon Center",
                                   "url": URL, "max_price": 14.0}]}, fh)
-        self.assertEqual(self.run_cli(PLAN)[0], 1)
-        self.assertIn("max price", self.order()["problems"][0])
+        self.assertEqual(self.run_cli(PLAN)[0], 0)
+        self.assertEqual(self.order()["problems"], [])
+        self.assertEqual(self.order()["status"], "ready")
 
     def test_plan_blocks_over_the_type_rule(self):
         with open(os.path.join(self.d, "drops.json"), "w", encoding="utf-8") as fh:

@@ -24,8 +24,9 @@ Order status: proposed -> ready -> confirmed -> bought, or missed / cancelled.
   plan      writes or updates the order in cards/orders.json and runs card-budget's
             check_purchase against the month the money is spent (the release day), counting the
             other ready and confirmed orders as already spent. status "ready" only when the budget
-            says PASS, the quantity is within the store's per-customer limit (when known) and the
-            price is within your max_price in cards/watch.json (when set). Re-planning clears any
+            says PASS (which includes your price rule for the product's type, set in PokeHub's
+            Settings) and the quantity is within the store's per-customer limit (when known). A
+            max_price left in cards/watch.json from before is not a limit. Re-planning clears any
             earlier yes.
   ready     prints the run sheet. It re-runs the budget check and does not change the file.
   countdown seconds to release; --wait sleeps until snipe.arrive_minutes_early (cards/config.json,
@@ -249,21 +250,12 @@ def budget_check(budget, cfg, data_dir, doc, order, today, total=None):
     return budget.check_purchase(cfg, ledger, item, today)
 
 
-def plan_problems(order, watch):
+def plan_problems(order):
     out = []
     lim = order.get("limit_per_customer") or 0
     if lim and int(order["qty"]) > int(lim):
         out.append("store limit: %s allows %d per customer, the plan says %d" % (order["store"], int(lim),
                                                                               int(order["qty"])))
-    for w in (watch or {}).get("items", []):
-        same = w.get("url") == order.get("url") or (
-            order.get("drop_id") and w.get("drop_id") == order.get("drop_id") and
-            str(w.get("store", "")).lower() == str(order.get("store", "")).lower())
-        mp = _num(w.get("max_price")) if same else None
-        if mp and float(order["price_each"]) > mp + CENT:
-            out.append("max price: %s each is over your max %s for this item (cards/watch.json)"
-                       % (money(order["price_each"]), money(mp)))
-            break
     return out
 
 
@@ -354,8 +346,7 @@ def cmd_plan(a):
         raise SnipeError("--qty must be at least 1")
     parse_time(order["release_at"])
 
-    watch = read_json(os.path.join(a.dir, "watch.json"), {"items": []})
-    problems = plan_problems(order, watch)
+    problems = plan_problems(order)
     day = budget_day(order, now)
     res = budget_check(budget, cfg, a.dir, doc, order, day)
     had_yes = bool(order.get("yes_text"))

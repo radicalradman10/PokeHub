@@ -199,7 +199,10 @@ class Check(Net):
         self.assertIsNone(stock.new_line(r, old))
         self.assertIn("NEW: preorder", stock.new_line(dict(r, status="preorder"), old))
         self.assertIsNone(stock.new_line(dict(r, status="out_of_stock"), None))
-        self.assertIn("(over your max $59.99)", stock.new_line(r, None, 59.99))
+        etb = {"type": "etb", "max": 59.99, "words": "your $59.99 ETB rule", "short": "$59.99 ETB"}
+        self.assertIn("(over your $59.99 ETB rule)", stock.new_line(r, None, etb))
+        self.assertIn("(within your $59.99 ETB rule)", stock.new_line(dict(r, price=55.0), None, etb))
+        self.assertNotIn("rule", stock.new_line(dict(r, price=None), None, etb))
 
     def test_http_get_identifies_itself(self):
         seen = {}
@@ -250,10 +253,11 @@ class Cli(Net):
         code, out, _ = self.run_cli(["add", "--dir", self.d, "--drop", "pokemon-day-2027-collection",
                                      "--store", "Example Games", "--url", "https://games.example/p/day-2027"])
         self.assertEqual(code, 0)
-        self.assertIn("max $14.99", out)
+        self.assertIn("your $200.00 everything-else rule decides", out)
         with open(os.path.join(self.d, "watch.json"), encoding="utf-8") as fh:
             w = json.load(fh)
         self.assertEqual(w["items"][0]["name"], "Pokémon Day 2027 Collection")
+        self.assertNotIn("max_price", w["items"][0])                 # no max of its own: the rule decides
         self.run_cli(["add", "--dir", self.d, "--name", "30th ETB", "--store", "GameStop", "--url", GS])
         self.use({"https://games.example/p/day-2027": page("shopify-graph-instock.html"),
                   GS: page("gamestop-30th-celebration-etb.html")})
@@ -279,6 +283,59 @@ class Cli(Net):
         self.assertEqual(code, 1)
         code, out, _ = self.run_cli(["show", "--dir", self.d])
         self.assertIn("browser", out)
+
+    def rules(self, **budget):
+        with open(os.path.join(self.d, "config.json"), "w", encoding="utf-8") as fh:
+            json.dump({"budget": budget}, fh)
+
+    def two_pages(self):
+        self.rules(max_price_by_type={"etb": 50}, per_item_max=20)
+        with open(os.path.join(self.d, "watch.json"), "w", encoding="utf-8") as fh:
+            json.dump({"items": [
+                {"drop_id": "", "name": "Flowing Fists Elite Trainer Box", "store": "A", "url": "https://a.example/etb",
+                 "max_price": 500},                                   # left from before: counts for nothing
+                {"drop_id": "pokemon-day-2027-collection", "name": "Pokémon Day 2027 Collection", "store": "B",
+                 "url": "https://b.example/day"}]}, fh)
+        self.use({"https://a.example/etb": page("aggregate-offer-nested.html"),       # preorder $54.99
+                  "https://b.example/day": page("shopify-graph-instock.html")})       # in stock $14.99
+
+    def check(self, *extra):
+        stock.PAUSE, pause = 0, stock.PAUSE
+        try:
+            return self.run_cli(["check", "--dir", self.d, "--now", NOW] + list(extra))
+        finally:
+            stock.PAUSE = pause
+
+    def test_pages_are_judged_by_their_types_price_rule(self):
+        self.two_pages()
+        code, out, _ = self.check()
+        self.assertEqual(code, 0)
+        self.assertIn("(over your $50.00 ETB rule)", out)
+        self.assertIn("(within your $20.00 everything-else rule)", out)
+        self.assertIn("over $50.00 ETB", out)                       # the table's rule column
+        self.assertIn("within $20.00 everything else", out)
+        code, out, _ = self.run_cli(["show", "--dir", self.d])
+        self.assertIn("over $50.00 ETB", out)
+
+    def test_check_json_carries_the_rule(self):
+        self.two_pages()
+        code, out, _ = self.check("--json")
+        res = json.loads(out)["results"]
+        self.assertEqual([(r["rule_type"], r["rule_max"], r["over_rule"]) for r in res],
+                         [("etb", 50.0, True), ("other", 20.0, False)])
+        with open(os.path.join(self.d, "stock.json"), encoding="utf-8") as fh:
+            self.assertNotIn("rule_max", fh.read())                  # judged when shown, never stored
+
+    def test_add_keeps_no_max_of_its_own(self):
+        self.rules(max_price_by_type={"etb": 60})
+        code, out, _ = self.run_cli(["add", "--dir", self.d, "--name", "Flowing Fists Elite Trainer Box",
+                                     "--store", "GameStop", "--url", GS])
+        self.assertEqual(code, 0)
+        self.assertIn("your $60.00 ETB rule decides", out)
+        with open(os.path.join(self.d, "watch.json"), encoding="utf-8") as fh:
+            self.assertNotIn("max_price", json.load(fh)["items"][0])
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            stock.main(["add", "--dir", self.d, "--name", "x", "--store", "s", "--url", GS, "--max-price", "10"])
 
     def test_check_without_a_watch_list(self):
         code, _, err = self.run_cli(["check", "--dir", self.d])

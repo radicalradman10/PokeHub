@@ -49,7 +49,7 @@ class Current(Base):
         self.assertEqual(cur["config"]["budget.max_price_by_type.etb"], 200)
         self.assertEqual(cur["config"]["pokehub.sell_signal_floor"], 50)
         self.assertEqual(cur["config"]["grade.grader"], "PSA")
-        self.assertEqual([w["url"] for w in cur["watch"]], ["https://a.example/etb", "https://b.example/box"])
+        self.assertNotIn("watch", cur)                                # store pages have no max of their own
         self.assertEqual(len(cur["base"]), 64)
 
     def test_a_missing_type_shows_the_everything_else_rule(self):
@@ -65,13 +65,12 @@ class Validate(unittest.TestCase):
         clean, errors = settings.validate({"config": {
             "budget.max_price_by_type.etb": 55, "budget.monthly_limit": "300", "budget.allow_preorders": False,
             "budget.blocked": [" booster box ", "", "booster box", "sealed/x"], "resale.marketplace": "TCGplayer",
-            "scout.worth_it_score": 80, "grade.grader": "cgc", "ship.handling_days": 0}, "watch": {"u": None}})
+            "scout.worth_it_score": 80, "grade.grader": "cgc", "ship.handling_days": 0}})
         self.assertEqual(errors, {})
         self.assertEqual(clean["config"]["budget.monthly_limit"], 300)
         self.assertEqual(clean["config"]["budget.blocked"], ["booster box", "sealed/x"])
         self.assertEqual(clean["config"]["resale.marketplace"], "tcgplayer")
         self.assertEqual(clean["config"]["grade.grader"], "CGC")
-        self.assertIsNone(clean["watch"]["u"])
 
     def test_validate_rejects_each_bad_kind(self):
         bad = {"budget.max_price_by_type.etb": 0, "budget.reserve": -1, "budget.sales_tax_pct": 150,
@@ -80,7 +79,7 @@ class Validate(unittest.TestCase):
                "resale.min_points": 2.5, "budget.per_item_max": True}
         _, errors = settings.validate({"config": bad, "watch": {"u": -5}})
         self.assertEqual(set(errors["config"]), set(bad))
-        self.assertIn("u", errors["watch"])
+        self.assertIn("watch", errors)                            # store pages have no max of their own
         self.assertEqual(errors["config"]["budget.max_price_by_type.etb"], "must be more than $0")
 
 
@@ -122,19 +121,14 @@ class Save(Base):
         self.assertEqual(open(os.path.join(self.d, "config.json.bak"), "rb").read(), before)
         self.assertEqual(sorted(os.listdir(self.d)), ["config.json", "config.json.bak", "watch.json"])
 
-    def test_watch_max_can_be_cleared(self):
-        settings.save(self.d, {"watch": {"https://a.example/etb": None, "https://b.example/box": 150}},
-                      settings.current(self.d)["base"])
-        items = self.read("watch.json")["items"]
-        self.assertEqual([i["max_price"] for i in items], [None, 150])
-        self.assertEqual(items[0]["drop_id"], "d1")
-        self.assertTrue(os.path.isfile(os.path.join(self.d, "watch.json.bak")))
-        self.assertFalse(os.path.exists(os.path.join(self.d, "config.json.bak")))
-
-    def test_an_unknown_page_is_refused(self):
+    def test_store_pages_have_no_max_to_save(self):
+        # your price rules decide at every store: Settings never writes watch.json
+        before = open(os.path.join(self.d, "watch.json"), "rb").read()
         with self.assertRaises(settings.SettingsInvalid) as cm:
-            settings.save(self.d, {"watch": {"https://evil.example/": 1}}, settings.current(self.d)["base"])
-        self.assertIn("https://evil.example/", cm.exception.errors["watch"])
+            settings.save(self.d, {"watch": {"https://a.example/etb": 55}}, settings.current(self.d)["base"])
+        self.assertIn("watch", cm.exception.errors)
+        self.assertEqual(open(os.path.join(self.d, "watch.json"), "rb").read(), before)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "watch.json.bak")))
 
     def test_save_without_a_config_file_starts_one(self):
         os.remove(os.path.join(self.d, "config.json"))

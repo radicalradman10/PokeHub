@@ -139,8 +139,8 @@ class Build(Fixture):
         self.write("stock.json", {"checked": "2026-12-07T09:00:00-05:00", "results": [
             {"url": "https://a.example/etb", "store": "Shop A", "name": "ETB", "status": "in_stock", "price": 59.99}]})
         _, data = dash.build(self.d, today=TODAY)
-        got = [(s["store"], s["status"], s["price"], s["max_price"]) for s in data["stock"]["items"]]
-        self.assertEqual(got, [("Shop A", "in_stock", 59.99, 49.99), ("Shop B", "not_checked", None, 49.99)])
+        got = [(s["store"], s["status"], s["price"], s["type_max"]) for s in data["stock"]["items"]]
+        self.assertEqual(got, [("Shop A", "in_stock", 59.99, 200), ("Shop B", "not_checked", None, 200)])
 
     def rules(self, **types):
         path = os.path.join(self.d, "config.json")
@@ -160,7 +160,7 @@ class Build(Fixture):
         self.assertFalse(d["pokemon-day-2027-collection"]["over_max"])           # everything else: 200
         self.assertEqual(d["pokemon-day-2027-collection"]["ptype"], "other")
 
-    def test_stock_effective_max_is_the_lower(self):
+    def test_stock_pages_use_their_types_price_rule(self):
         self.rules(etb=45)
         self.write("drops.json", {"drops": [{"id": "d1", "name": "Some Box", "product": "etb"}]})
         self.write("watch.json", {"items": [
@@ -169,8 +169,11 @@ class Build(Fixture):
              "max_price": None},
             {"drop_id": "", "name": "Mystery Collection", "store": "C", "url": "https://c.example/", "max_price": 30}]})
         _, data = dash.build(self.d, today=TODAY)
-        got = [(s["store"], s["ptype"], s["effective_max"]) for s in data["stock"]["items"]]
-        self.assertEqual(got, [("A", "etb", 45), ("B", "etb", 45), ("C", "other", 30)])
+        got = [(s["store"], s["ptype"], s["type_max"]) for s in data["stock"]["items"]]
+        self.assertEqual(got, [("A", "etb", 45), ("B", "etb", 45), ("C", "other", 200)])     # a page's own max is gone
+        for s in data["stock"]["items"]:
+            self.assertNotIn("max_price", s)
+            self.assertNotIn("effective_max", s)
         self.assertEqual(data["budget"]["rules"]["max_price_by_type"],
                          {"booster-box": 200, "etb": 45, "bundle": 200, "ultra-premium-collection": 200,
                           "super-premium-collection": 200, "poster-collection": 200, "tech-sticker-collection": 200,
@@ -188,6 +191,13 @@ class Build(Fixture):
         self.assertIn('"edit":null', page)                                 # the file never carries a token
         self.assertEqual(data["settings"]["config"]["budget.max_price_by_type.etb"], 200)
         self.assertIn("Open PokeHub from its app to change these.", page)
+
+    def test_the_stock_tab_judges_by_the_price_rule(self):
+        with open(os.path.join(ROOT, "pokehub", "template.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn("const maxOf = s => s.type_max;", page)
+        self.assertNotIn("Store pages", page)                       # Settings has no per-page max boxes
+        self.assertNotIn("S.watch", page)
 
     def test_the_settings_tab_has_every_setting_with_its_kind(self):
         # the page checks values before saving; its kinds must be the ones pokehub.py enforces

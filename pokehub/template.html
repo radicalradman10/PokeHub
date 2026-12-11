@@ -201,7 +201,7 @@ details.numbers summary { cursor: pointer; color: var(--ink-2); font-size: 12.5p
 .inbox textarea { min-height: 84px; resize: vertical; line-height: 1.4; }
 .inbox .unit { color: var(--ink-2); font-size: 13px; white-space: nowrap; }
 .inbox input:disabled, .inbox textarea:disabled { color: var(--ink-2); -webkit-text-fill-color: var(--ink-2); opacity: 1; }
-.field.bad .inbox, .prow.bad .inbox { border-color: var(--critical); box-shadow: 0 0 0 1px var(--critical); }
+.field.bad .inbox { border-color: var(--critical); box-shadow: 0 0 0 1px var(--critical); }
 .ferr { color: var(--critical); font-size: 12.5px; }
 .switch { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
 .switch:disabled { cursor: default; color: var(--ink-2); }
@@ -212,9 +212,6 @@ details.numbers summary { cursor: pointer; color: var(--ink-2); font-size: 12.5p
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
 .seg .fbtn[aria-checked="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 .seg .fbtn:disabled { cursor: default; }
-.prow { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 6px 14px; align-items: center; padding: 10px 0; }
-.prow + .prow { border-top: 1px solid var(--grid); }
-.prow .ferr { grid-column: 1 / -1; text-align: right; }
 .savebar { position: -webkit-sticky; position: sticky; bottom: 0; z-index: 6; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding: 12px 16px; padding-bottom: max(12px, env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 -6px 24px rgba(0,0,0,0.08); }
 .savebar .msg { flex: 1 1 200px; font-size: 14px; }
 .btn { border: 1px solid var(--border); background: var(--surface); color: var(--ink); border-radius: 10px; min-height: 36px; padding: 7px 16px; font: inherit; font-weight: 560; cursor: pointer; }
@@ -223,7 +220,7 @@ details.numbers summary { cursor: pointer; color: var(--ink-2); font-size: 12.5p
 .snote { margin: 10px 2px 0; font-size: 14px; }
 @media (max-width: 1100px) { .fields.f3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .sgrid { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 640px) { .prow { grid-template-columns: minmax(0, 1fr) 118px; } .savebar { padding: 10px 12px; } }
+@media (max-width: 640px) { .savebar { padding: 10px 12px; } }
 @media (max-width: 360px) { .fields, .fields.f3 { grid-template-columns: minmax(0, 1fr); } }
 /* iPad portrait (744-1032 pt) */
 @media (max-width: 900px) {
@@ -399,7 +396,8 @@ const D = /*__DATA__*/null;
     .concat(B.unpriced.map(r => Object.assign({ priced: false, price: null, value: null, gain: null, hist: [] }, r)))
     .concat(B.sold.map(r => Object.assign({ priced: false, isSold: true, price: null, value: null, hist: [] }, r)));
   const stockOpen = s => s.status === "in_stock" || s.status === "preorder";
-  const maxOf = s => s.effective_max != null ? s.effective_max : s.max_price;     // the page's max or the type's price rule, the lower
+  const maxOf = s => s.type_max;     // your price rule for the product's type (Settings) decides at every store
+  const ruleOf = s => (TYPE_LABEL[s.ptype] || TYPE_LABEL.other) + " rule";
   const overMax = s => maxOf(s) != null && s.price != null && s.price > maxOf(s) + 0.005;
   const floorUsd = D.resale.report_floor;
   const RS = D.resale.settings;
@@ -426,7 +424,7 @@ const D = /*__DATA__*/null;
     const act = [], fyi = [];
     for (const s of D.stock.items) if (stockOpen(s) && !overMax(s))
       act.push({ kind: "good", title: (s.status === "in_stock" ? "In stock" : "Pre-order open") + " at " + s.store,
-        body: s.name + " · " + money(s.price) + (maxOf(s) != null ? " (your max " + money(maxOf(s)) + ")" : ""), href: s.url, link: "Open store page", ext: true });
+        body: s.name + " · " + money(s.price) + (maxOf(s) != null ? " (your " + ruleOf(s) + " " + money(maxOf(s)) + ")" : ""), href: s.url, link: "Open store page", ext: true });
     for (const d of D.drops.drops) if (buyable(d))
       act.push({ kind: "good", glyph: "★", title: "Worth buying: " + d.name, body: "Releases " + day(d.release) + " · score " + d.score, href: "#drops", link: "See drops" });
     for (const r of D.resale.items) {
@@ -436,7 +434,7 @@ const D = /*__DATA__*/null;
     }
     if (T.stale_rows) act.push({ kind: "warn", title: plural(T.stale_rows, "price") + " over 14 days old", body: "Tell Claude “update my card prices”", href: "#collection", link: "See them", filter: "stale" });
     const om = D.stock.items.filter(s => stockOpen(s) && overMax(s));
-    if (om.length) fyi.push({ title: plural(om.length, "page") + " open above your max price", body: om.map(s => s.store + " " + money(s.price) + " (max " + money(maxOf(s)) + ")").join(" · "), href: "#stock", link: "See stock" });
+    if (om.length) fyi.push({ title: plural(om.length, "page") + " open above your price rule", body: om.map(s => s.store + " " + money(s.price) + " (" + ruleOf(s) + " " + money(maxOf(s)) + ")").join(" · "), href: "#stock", link: "See stock" });
     if (T.unpriced_rows) fyi.push({ title: plural(T.unpriced_rows, "item") + " without a price", body: money(T.unpriced_cost) + " paid, left out of the totals", href: "#collection", link: "See them", filter: "unpriced" });
     return { act, fyi };
   }
@@ -474,14 +472,14 @@ const D = /*__DATA__*/null;
     const above = items.filter(x => stockOpen(x) && overMax(x)).length, soldOut = items.filter(x => x.status === "out_of_stock").length;
     const unknown = items.length - atMax - above - soldOut;
     const stockParts = [above ? above + " open above max" : "", soldOut ? soldOut + " sold out" : "", unknown ? unknown + " unknown" : ""].filter(Boolean);
-    const stockSmall = items.length ? (stockParts.join(" · ") || "all at or under your max") + (D.stock.checked ? " · " + when(D.stock.checked) : "") : "no pages watched yet";
+    const stockSmall = items.length ? (stockParts.join(" · ") || "all within your price rules") + (D.stock.checked ? " · " + when(D.stock.checked) : "") : "no pages watched yet";
 
     const sells = D.resale.items.filter(r => r.action === "SELL" && r.last >= floorUsd).length;
     s.append(el("div", { class: "tiles" },
       tile("Binder value", money(T.value), binderSmall, gainLine),
       tile("Budget left in " + monthName, money(b.remaining), money(b.spent_this_month) + " of " + money(b.monthly_limit) + " spent",
         el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": b.monthly_limit, "aria-valuenow": b.spent_this_month, "aria-label": "Spent this month" }, el("span", { style: "width:" + spentPct + "%" }))),
-      tile("Stock at your max price", items.length ? atMax + " of " + items.length : "—", stockSmall),
+      tile("Stock within your rules", items.length ? atMax + " of " + items.length : "—", stockSmall),
       tile("Sell signals ($" + floorUsd + "+)", signalsWaiting ? "—" : String(sells),
         signalsWaiting ? (signalsReady ? "ready about " + fmtShort(signalsReady) : "needs daily prices") : sells ? "see Sell signals" : "none right now")));
 
@@ -703,8 +701,8 @@ const D = /*__DATA__*/null;
   function stockChip(s) {
     const om = overMax(s);
     switch (s.status) {
-      case "in_stock": return om ? chip("neutral", "In stock · over max") : chip("good", "In stock");
-      case "preorder": return om ? chip("neutral", "Pre-order · over max") : chip("good", "Pre-order open");
+      case "in_stock": return om ? chip("neutral", "In stock · over your rule") : chip("good", "In stock");
+      case "preorder": return om ? chip("neutral", "Pre-order · over your rule") : chip("good", "Pre-order open");
       case "backorder": return chip("warn", "Backorder");
       case "out_of_stock": return chip("neutral", "Sold out", "✕");
       case "not_checked": return chip("neutral", "Not checked yet", "•");
@@ -712,23 +710,23 @@ const D = /*__DATA__*/null;
     }
   }
   function stock() {
-    const H = [["Store", "c-sm"], ["Product"], ["Status"], ["Price", null, true], ["Your max", "c-sm", true], ["Checked", "c-md"], ["", "c-sm"]];
+    const H = [["Store", "c-sm"], ["Product"], ["Status"], ["Price", null, true], ["Your rule", "c-sm", true], ["Checked", "c-md"], ["", "c-sm"]];
     const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, H.map(([h, c, n]) => cls(el("th", { class: n ? "num" : null, text: h }), c)))));
     const tb = el("tbody");
     for (const s of D.stock.items) {
       const link = s.url ? el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: "Open ↗" }) : null;
       tb.append(el("tr", null, el("td", { class: "nm c-sm", text: s.store }),
         el("td", null, el("div", { text: s.name }),
-          el("div", { class: "meta fold-sm" }, [s.store, maxOf(s) != null ? "max " + money(maxOf(s)) : ""].filter(Boolean).join(" · "), link ? [" · ", link.cloneNode(true)] : null),
+          el("div", { class: "meta fold-sm" }, [s.store, maxOf(s) != null ? ruleOf(s) + " " + money(maxOf(s)) : ""].filter(Boolean).join(" · "), link ? [" · ", link.cloneNode(true)] : null),
           el("div", { class: "meta fold-md", text: when(s.checked_at) })),
         el("td", null, stockChip(s), s.note ? el("div", { class: "meta", text: s.note }) : null),
-        el("td", { class: "num", text: money(s.price) }), el("td", { class: "num c-sm", text: money(maxOf(s)) }),
+        el("td", { class: "num", text: money(s.price) }), el("td", { class: "num c-sm", text: money(maxOf(s)), title: maxOf(s) != null ? "Your " + ruleOf(s) + " (Settings)" : null }),
         el("td", { class: "meta c-md", text: when(s.checked_at) + (s.via ? " · " + s.via : "") }),
         el("td", { class: "nowrap c-sm" }, link)));
     }
     if (!D.stock.items.length) tb.append(el("tr", null, el("td", { colspan: 7, class: "empty", text: "No product pages on the watch list." })));
     t.append(tb);
-    return section("stock", "Stock watch", el("span", null, "The product pages card-stock checks. “Over max” means the store's price is above the max you set (usually MSRP). To add a store, tell Claude ", say("watch <product> at <store>"), "."),
+    return section("stock", "Stock watch", el("span", null, "The product pages card-stock checks. Your price rule for each product's type (Settings) decides at every store: “over your rule” means the store's price is above it. To add a store, tell Claude ", say("watch <product> at <store>"), "."),
       el("div", { class: "card" }, el("div", { class: "tbl-wrap" }, t)));
   }
 
@@ -866,7 +864,7 @@ const D = /*__DATA__*/null;
 
   // ---------- settings ----------
   // Every rule the skills follow. Opened from the PokeHub app, the page comes from PokeHub's helper with a token
-  // (D.edit) and Save writes cards/config.json and cards/watch.json through it. The file copy has no token: it
+  // (D.edit) and Save writes cards/config.json through it. The file copy has no token: it
   // shows the same values and changes nothing.
   // A field is [path, kind, label, before, after, tooltip]; the kinds and their ranges are pokehub.py's SETTINGS_FIELDS.
   const SET_GROUPS = [
@@ -939,18 +937,16 @@ const D = /*__DATA__*/null;
 
   function settingsSec() {
     const S = D.settings;
-    const about = el("span", null, "Every rule the skills follow, from cards/config.json and cards/watch.json. A price rule stops a buy: a product is worth buying only at or under its type's max, before tax, and a store page's own max applies too (the lower wins). Saving keeps the old files as .bak. Changes here only happen when you press Save, and only when PokeHub is opened from its app.");
+    const about = el("span", null, "Every rule the skills follow, from cards/config.json. A price rule decides at every store: a product is worth buying only at or under its type's max, before tax. Saving keeps the old file as .bak. Changes here only happen when you press Save, and only when PokeHub is opened from its app.");
     if (!S) return section(SET_ID, "Settings", about, el("div", { class: "card" }, el("p", { class: "empty", text: "No settings yet: rebuild PokeHub." })));
     const token = D.edit && D.edit.token;
     const KIND = {};
     for (const g of SET_GROUPS) for (const f of g.fields) KIND[f[0]] = f[1];
-    const orig = {}, cur = {}, bad = {};                 // config paths, and "w:" + url for a store page's max
+    const orig = {}, cur = {}, bad = {};                 // by config path
     for (const p of Object.keys(KIND)) orig[p] = cur[p] = S.config[p];
-    for (const w of S.watch) orig["w:" + w.url] = cur["w:" + w.url] = w.max_price == null ? null : w.max_price;
     const syncs = [], controls = [];
     let helperDown = false, saving = false, leaving = false, barMsg = null;
     const canEdit = () => !!token && !helperDown && !saving;
-    const kindOf = k => k.startsWith("w:") ? "price" : KIND[k];
     const changed = () => Object.keys(orig).filter(k => !sameVal(cur[k], orig[k]));
 
     function setVal(k, v, why) {
@@ -961,13 +957,12 @@ const D = /*__DATA__*/null;
     }
     function errNode(id) { return el("div", { class: "ferr", id: id + "-err", hidden: true }); }
     function textBox(k, id, pre, post, label) {
-      const kind = kindOf(k), isList = kind === "list";
+      const kind = KIND[k], isList = kind === "list";
       const input = el(isList ? "textarea" : "input", { id, autocomplete: "off", spellcheck: "false", "aria-describedby": id + "-err",
-        type: isList ? null : "text", rows: isList ? 4 : null, "aria-label": label || null, placeholder: k.startsWith("w:") ? "none" : null,
+        type: isList ? null : "text", rows: isList ? 4 : null, "aria-label": label || null,
         inputmode: isList ? null : (kind === "count" || kind === "count0" || kind === "score") ? "numeric" : "decimal" });
       input.value = showVal(kind, cur[k]);
       input.addEventListener("input", () => {
-        if (k.startsWith("w:") && !input.value.trim()) return setVal(k, null, null);
         const [v, why] = checkSetting(kind, input.value);
         setVal(k, why ? input.value : v, why);
       });
@@ -1008,27 +1003,12 @@ const D = /*__DATA__*/null;
       return el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: g.title }), g.unit ? el("span", { class: "meta", text: g.unit }) : null),
         el("div", { class: "fields" + (g.f3 ? " f3" : "") }, g.fields.map(field)));
     }
-    function pageRow(w) {
-      const k = "w:" + w.url, id = "set-w-" + S.watch.indexOf(w);
-      const st = D.stock.items.find(s => s.url === w.url);
-      const rule = st && st.type_max != null ? (TYPE_LABEL[st.ptype] || "everything else") + " rule " + money(st.type_max) : null;
-      const row = el("div", { class: "prow" },
-        el("div", null, el("div", { class: "nm", text: w.name || w.url }),
-          el("div", { class: "meta" }, w.store || "", rule ? " · " + rule : "", " · ", el("a", { href: w.url, target: "_blank", rel: "noopener noreferrer", text: "Page ↗" }))),
-        textBox(k, id, "$", "", "Max price for " + (w.name || w.url) + (w.store ? " at " + w.store : "")), errNode(id));
-      const err = row.lastChild;
-      syncs.push(() => { row.classList.toggle("bad", !!bad[k]); err.hidden = !bad[k]; err.textContent = bad[k] || ""; });
-      return row;
-    }
 
     const note = el("p", { class: "calm snote", role: "status" });
     const msg = el("div", { class: "msg", role: "status" });
     const discard = el("button", { type: "button", class: "btn", text: "Discard" });
     const saveBtn = el("button", { type: "button", class: "btn primary", text: "Save" });
     const bar = el("div", { class: "savebar", hidden: true }, msg, discard, saveBtn);
-    const pages = el("div", { class: "card", style: "margin-top:14px" },
-      el("div", { class: "chead" }, el("h3", { text: "Store pages" }), el("span", { class: "meta", text: "max price · blank for none" })),
-      S.watch.length ? S.watch.map(pageRow) : el("p", { class: "empty", text: "No store pages yet: tell Claude “watch this product”." }));
     const [first, ...rest] = SET_GROUPS;
 
     function apply() {
@@ -1059,8 +1039,8 @@ const D = /*__DATA__*/null;
     async function save() {
       const keys = changed();
       if (!keys.length || Object.keys(bad).length) return;
-      const body = { config: {}, watch: {}, base: S.base };
-      for (const k of keys) if (k.startsWith("w:")) body.watch[k.slice(2)] = cur[k]; else body.config[k] = cur[k];
+      const body = { config: {}, base: S.base };
+      for (const k of keys) body.config[k] = cur[k];
       // a missing type follows "everything else": send all six so each keeps the value shown here
       if (PRICE_PATHS.some(p => p in body.config)) for (const p of PRICE_PATHS) body.config[p] = cur[p];
       saving = true; barMsg = null; apply();
@@ -1082,7 +1062,6 @@ const D = /*__DATA__*/null;
         barMsg = { kind: "warn", text: "Changed somewhere else since this page loaded. Reload to see it; your changes here will be lost.", button: again };
       } else if (r.status === 400 && j && j.errors) {
         for (const [k, why] of Object.entries(j.errors.config || {})) if (k in cur) bad[k] = why;
-        for (const [u, why] of Object.entries(j.errors.watch || {})) if (("w:" + u) in cur) bad["w:" + u] = why;
         barMsg = Object.keys(bad).length ? null : { kind: "critical", text: "PokeHub couldn't save these.", clears: true };
       } else if (r.status === 403) { helperDown = true; barMsg = { kind: "critical", text: "PokeHub's helper didn't accept this page. Reopen PokeHub from its app." }; }
       else barMsg = { kind: "critical", text: "PokeHub couldn't save these (" + r.status + ").", clears: true };
@@ -1101,7 +1080,7 @@ const D = /*__DATA__*/null;
       document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
       addEventListener("beforeunload", e => { if (!leaving && changed().length) { e.preventDefault(); e.returnValue = ""; } });
     }
-    const s = section(SET_ID, "Settings", about, note, group(first), el("div", { class: "sgrid" }, rest.map(group)), pages, bar);
+    const s = section(SET_ID, "Settings", about, note, group(first), el("div", { class: "sgrid" }, rest.map(group)), bar);
     apply();
     return s;
   }

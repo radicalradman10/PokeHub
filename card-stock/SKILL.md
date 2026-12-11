@@ -21,7 +21,7 @@ store itself publishes on the page, and never fights a store that says no.
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/stock.py" add --drop ID --store "GameStop" --url URL [--max-price 59.99]
+python3 "${CLAUDE_SKILL_DIR}/stock.py" add --drop ID --store "GameStop" --url URL
 python3 "${CLAUDE_SKILL_DIR}/stock.py" check            # one GET per watched page -> cards/stock.json
 python3 "${CLAUDE_SKILL_DIR}/stock.py" show             # the last results, no network
 python3 "${CLAUDE_SKILL_DIR}/stock.py" mark URL in_stock --price 14.99   # what Claude read in your browser
@@ -32,9 +32,9 @@ python3 "${CLAUDE_SKILL_DIR}/stock.py" parse page.html --url URL         # a pag
 
 | file | what |
 | --- | --- |
-| `cards/drops.json` | upcoming drops from card-scout (names, MSRP) |
-| `cards/watch.json` | the product pages to check: `drop_id, name, store, url, max_price` |
-| `cards/config.json` | `stores.min_minutes_between_checks` (default 5), `stores.check_every_minutes` (default 10) |
+| `cards/drops.json` | upcoming drops from card-scout (names, product type, MSRP) |
+| `cards/watch.json` | the product pages to check: `drop_id, name, store, url` (a `max_price` left from before is ignored) |
+| `cards/config.json` | `stores.min_minutes_between_checks` (default 5), `stores.check_every_minutes` (default 10), and your price rules: `budget.max_price_by_type`, `budget.per_item_max` |
 | `cards/stock.json` | the results: `url, store, name, drop_id, status, price, checked_at, http, via` |
 
 ## Step 1: build the watch list from the drops
@@ -50,9 +50,16 @@ Before a product is listed, there is no page yet: add it when it appears.
 python3 "${CLAUDE_SKILL_DIR}/stock.py" add --drop pokemon-day-2027-collection --store "Target" --url URL
 ```
 
-`--max-price` defaults to the drop's MSRP. Keep it at MSRP: marketplace
-listings (Walmart and others) often come from third-party sellers above it,
-and a NEW line for one of those says "(over your max)".
+A page has no max of its own. Your price rule for the product's type decides
+at every store: `budget.max_price_by_type` in `cards/config.json` (the Price
+rules in PokeHub's Settings), or `budget.per_item_max` ("everything else")
+for a type with no rule. The type comes from the drop's `product`, else from
+the name, read with card-budget the same way PokeHub and card-snipe read it
+(`../card-budget/budget.py`; without it nothing is judged). Marketplace
+listings (Walmart and others) often come from third-party sellers above the
+rule: a NEW line ends with "(over your $60.00 ETB rule)" or "(within your
+$60.00 ETB rule)", the table has a RULE column, and `--json` adds
+`rule_type`, `rule_max` and `over_rule` to each result.
 
 ## Step 2: check
 
@@ -79,8 +86,9 @@ page had no schema.org availability, or did not load; see the note),
 page) or `browser` (Claude read it in your browser).
 
 Tell the user the table in plain words. Lead with any `NEW:` line: something
-that just came in stock or opened for pre-order. Then hand over to
-`/card-snipe` for anything they want to buy.
+that just came in stock or opened for pre-order, and whether it is within
+their price rule. Only a page within the rule is worth buying. Then hand over
+to `/card-snipe` for anything they want to buy.
 
 ## Step 3: unknown and blocked pages, in the user's own browser
 
@@ -133,6 +141,9 @@ Best Buy did not answer a script within 20 seconds, Target builds its page
 with JavaScript, and the Shopify store answered 429: those three are for the
 browser. The Walmart offer was in stock at $115.95: read the page before
 calling that a deal (on 2 December 2026 the same box was $99.99 at GameStop).
+
+This run is from before the RULE column. Today the table also has it, and with
+a $60 ETB rule the Walmart line ends "(over your $60.00 ETB rule)".
 
 ## What it never does
 

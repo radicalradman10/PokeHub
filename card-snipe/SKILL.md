@@ -21,7 +21,8 @@ three gates, every time:
 1. **card-budget passed this exact order** (item, quantity, total) when it
    was planned, and again at checkout with the real total.
 2. **The plan is checked**: the quantity is within the store's per-customer
-   limit when it is known, and the price is within the user's max price.
+   limit when it is known, and the price is within the user's price rule
+   for the product's type (card-budget checks it).
 3. **The user typed yes in the chat for this one order**, at the final Place
    order button, with the real total on the screen. The tool records the
    words and the time.
@@ -50,7 +51,6 @@ user's own browser with Claude in Chrome.
 | --- | --- |
 | `cards/config.json` | `snipe.arrive_minutes_early` (default 10), `snipe.refresh_seconds` (default 15), the `budget` rules |
 | `cards/drops.json` | name, MSRP, release and per-customer limit of a drop (card-scout) |
-| `cards/watch.json` | the user's max price per page (card-stock) |
 | `cards/orders.json` | the orders: `proposed`, `ready`, `confirmed`, `bought`, `missed`, `cancelled` |
 | `cards/ledger.csv` | `bought` appends the buy (card-budget reads it) |
 | `cards/collection.csv` | `bought` adds the item as `incoming` (card-collect) |

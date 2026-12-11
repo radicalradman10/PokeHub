@@ -239,33 +239,26 @@ def resale_section(resale, data_dir, today, cfg, pics, floor):
     return {"settings": dict((k, s[k]) for k in keep), "report_floor": floor, "items": items}
 
 
-def _lower(a, b):
-    vals = [float(x) for x in (a, b) if x not in (None, "")]
-    return min(vals) if vals else None
-
-
 def stock_section(data_dir, budget=None, bcfg=None):
     stock = read_json(os.path.join(data_dir, "stock.json"), {}) or {}
     watch = read_json(os.path.join(data_dir, "watch.json"), {}) or {}
     drops = dict((d.get("id"), d) for d in (read_json(os.path.join(data_dir, "drops.json"), {}) or {}).get("drops", []))
-    maxes = dict((w.get("url"), w.get("max_price")) for w in watch.get("items", []))
     seen, items = set(), []
     for r in stock.get("results", []):
         seen.add(r.get("url"))
         items.append({"store": r.get("store", ""), "name": r.get("name", ""), "drop_id": r.get("drop_id", ""),
-                      "status": r.get("status", "unknown"), "price": r.get("price"), "max_price": maxes.get(r.get("url")),
+                      "status": r.get("status", "unknown"), "price": r.get("price"),
                       "url": r.get("url", ""), "checked_at": r.get("checked_at", ""), "via": r.get("via", ""),
                       "note": r.get("note", "")})
     for w in watch.get("items", []):      # watched but never checked yet
         if w.get("url") not in seen:
             items.append({"store": w.get("store", ""), "name": w.get("name", ""), "drop_id": w.get("drop_id", ""),
-                          "status": "not_checked", "price": None, "max_price": w.get("max_price"),
+                          "status": "not_checked", "price": None,
                           "url": w.get("url", ""), "checked_at": "", "via": "", "note": ""})
-    for it in items:                      # the price rule for its type: the lower of the two maxes wins
+    for it in items:                      # your price rule for its type decides (a page has no max of its own)
         d = drops.get(it["drop_id"]) or {}
         it["ptype"] = budget.product_type({"product": d.get("product"), "name": it["name"]}) if budget else "other"
         it["type_max"] = budget.price_rule(bcfg, it["ptype"])[0] if budget else None
-        it["effective_max"] = _lower(it["max_price"], it["type_max"])
     return {"checked": stock.get("checked", ""), "items": items}
 
 
@@ -501,13 +494,14 @@ def build_phone(data_dir, out=None, today=None, fetch=None, limit=None):
 
 # ---------------------------------------------------------------- settings (the Settings tab)
 #
-# settings_current(data_dir) -> {"config": {path: value}, "set": [...], "watch": [...], "base": hash}
+# settings_current(data_dir) -> {"config": {path: value}, "set": [...], "base": hash}
 # settings_validate(changes) -> (clean, errors)
 # settings_save(data_dir, changes, base) -> settings_current() after the save
-# changes = {"config": {"budget.max_price_by_type.etb": 55, ...}, "watch": {url: max price or None}}
-# A save checks every value, refuses it when either file changed since `base` (a hash of
-# config.json and watch.json as the page read them), merges only the changed values (other keys
-# are kept), copies each old file to <name>.bak and replaces it in one step. Nothing else is written.
+# changes = {"config": {"budget.max_price_by_type.etb": 55, ...}}
+# A save checks every value, refuses it when config.json changed since `base` (a hash of the file
+# as the page read it), merges only the changed values (other keys are kept), copies the old file
+# to config.json.bak and replaces it in one step. Nothing else is written: store pages have no max
+# of their own (your price rule for each type decides), so Settings never writes watch.json.
 
 # card-budget's PRICE_TYPES, in the same order (a test keeps them equal)
 SETTINGS_TYPES = ("booster-box", "etb", "bundle", "ultra-premium-collection", "super-premium-collection",
@@ -563,13 +557,12 @@ def _s_raw(path):
         return b""
 
 
-def _s_paths(data_dir):
-    return os.path.join(data_dir, "config.json"), os.path.join(data_dir, "watch.json")
+def _s_path(data_dir):
+    return os.path.join(data_dir, "config.json")
 
 
 def settings_base(data_dir):
-    cpath, wpath = _s_paths(data_dir)
-    return hashlib.sha256(_s_raw(cpath) + b"\0" + _s_raw(wpath)).hexdigest()
+    return hashlib.sha256(_s_raw(_s_path(data_dir))).hexdigest()
 
 
 def _s_get(doc, path):
@@ -591,10 +584,6 @@ def _s_set(doc, path, value):
     cur[keys[-1]] = value
 
 
-def _s_watch_items(doc):
-    return doc if isinstance(doc, list) else (doc or {}).get("items", []) if isinstance(doc, dict) else []
-
-
 def _s_json(raw, default):
     if not raw:
         return default
@@ -602,9 +591,9 @@ def _s_json(raw, default):
 
 
 def settings_current(data_dir):
-    """Every setting's value as the skills see it (the defaults filled in), the watch list and the base."""
+    """Every setting's value as the skills see it (the defaults filled in), and the base."""
     budget = _s_budget()
-    cpath, wpath = _s_paths(data_dir)
+    cpath = _s_path(data_dir)
     user = _s_json(_s_raw(cpath), {})
     cfg = budget.load_config(data_dir)
     vals, given = {}, []
@@ -621,13 +610,7 @@ def settings_current(data_dir):
         if isinstance(v, float) and v == int(v) and kind not in ("bool",):
             v = int(v)
         vals[path] = copy.deepcopy(v)
-    seen, watch = set(), []
-    for w in _s_watch_items(_s_json(_s_raw(wpath), {})):
-        if isinstance(w, dict) and w.get("url") and w["url"] not in seen:
-            seen.add(w["url"])
-            watch.append({"url": w["url"], "store": w.get("store", ""), "name": w.get("name", ""),
-                          "drop_id": w.get("drop_id", ""), "max_price": w.get("max_price")})
-    return {"config": vals, "set": given, "watch": watch, "base": settings_base(data_dir)}
+    return {"config": vals, "set": given, "base": settings_base(data_dir)}
 
 
 def _s_number(v):
@@ -685,11 +668,12 @@ def _s_check(kind, extra, v):
 
 def settings_validate(changes):
     """Check every changed value. Returns (clean, errors); errors is {} when all are good."""
-    clean, errors = {"config": {}, "watch": {}}, {}
+    clean, errors = {"config": {}}, {}
     conf = (changes or {}).get("config") or {}
-    watch = (changes or {}).get("watch") or {}
-    if not isinstance(conf, dict) or not isinstance(watch, dict):
+    if not isinstance(conf, dict):
         return clean, {"config": {"_": "the settings_save was not in the expected shape"}}
+    if (changes or {}).get("watch"):         # a page from before: store pages have no max of their own now
+        errors["watch"] = {"_": "store pages have no max of their own: your price rule for each type decides"}
     for path, v in conf.items():
         if path not in SETTINGS_KIND:
             errors.setdefault("config", {})[path] = "not a setting PokeHub can change"
@@ -699,15 +683,6 @@ def settings_validate(changes):
             errors.setdefault("config", {})[path] = why
         else:
             clean["config"][path] = val
-    for url, v in watch.items():
-        if v is None or v == "":
-            clean["watch"][url] = None
-            continue
-        val, why = _s_check("price", None, v)
-        if why:
-            errors.setdefault("watch", {})[url] = why
-        else:
-            clean["watch"][url] = val
     return clean, errors
 
 
@@ -733,15 +708,10 @@ def _s_write(path, doc):
 def settings_save(data_dir, changes, base):
     """Validate, check `base`, merge and write. Raises SettingsConflict or SettingsInvalid."""
     clean, errors = settings_validate(changes)
-    cpath, wpath = _s_paths(data_dir)
-    craw, wraw = _s_raw(cpath), _s_raw(wpath)
-    if hashlib.sha256(craw + b"\0" + wraw).hexdigest() != base:
+    cpath = _s_path(data_dir)
+    craw = _s_raw(cpath)
+    if hashlib.sha256(craw).hexdigest() != base:
         raise SettingsConflict("your settings changed since this page loaded")
-    wdoc = _s_json(wraw, {"items": []})
-    urls = set(w.get("url") for w in _s_watch_items(wdoc) if isinstance(w, dict))
-    for url in clean["watch"]:
-        if url not in urls:
-            errors.setdefault("watch", {})[url] = "not on your watch list"
     if errors:
         raise SettingsInvalid(errors)
     if clean["config"]:
@@ -749,11 +719,6 @@ def settings_save(data_dir, changes, base):
         for path, v in clean["config"].items():
             _s_set(cdoc, path, v)
         _s_write(cpath, cdoc)
-    if clean["watch"]:
-        for w in _s_watch_items(wdoc):
-            if isinstance(w, dict) and w.get("url") in clean["watch"]:
-                w["max_price"] = clean["watch"][w["url"]]
-        _s_write(wpath, wdoc)
     return settings_current(data_dir)
 
 
@@ -903,8 +868,7 @@ class _Hub(http.server.BaseHTTPRequestHandler):
                 build(hub["dir"], hub["out"])
             except Exception:                             # saved; the file copy catches up on the next build
                 pass
-        _log(hub["dir"], "settings saved: %s" % ", ".join(sorted(list((req.get("config") or {}).keys()) +
-                                                                   ["max price of a store page"] * bool(req.get("watch")))))
+        _log(hub["dir"], "settings saved: %s" % ", ".join(sorted((req.get("config") or {}).keys())))
         self._send(200, {"ok": True, "settings": cur})
 
 

@@ -47,8 +47,8 @@ On Windows run Python as `python` (or `py`) if `python3` is not found.
 | --- | --- |
 | `cards/collection.csv`, `cards/prices.csv` | the binder and its price history (card-collect, card-price); required |
 | `cards/drops.json` | upcoming drops and their scores (card-scout) |
-| `cards/stock.json`, `cards/watch.json` | the last stock check and your max prices (card-stock); Settings writes the max prices in `watch.json` |
-| `cards/config.json.bak`, `cards/watch.json.bak` | the file as it was before the last save from Settings |
+| `cards/stock.json`, `cards/watch.json` | the last stock check and the pages it checks (card-stock) |
+| `cards/config.json.bak` | the file as it was before the last save from Settings |
 | `cards/ledger.csv`, `cards/config.json` | the budget and the rules (card-budget, card-resale); Settings writes `config.json` |
 | `cards/orders.json`, `cards/listings/*.json` | proposed orders and listing drafts (card-resale, card-snipe) |
 | `cards/cache/collect-card-*.json` | the card pictures' addresses, from card-collect's TCGdex lookups |
@@ -72,13 +72,13 @@ Settings and How it works. The address ends in the tab's name (`#collection`), s
 bookmark opens that tab; printing prints every tab.
 
 - **Needs you** (top of Overview): what to act on, each with a link to it:
-  a store page open at or under your max price, worth-buying drops in the
+  a store page open within your price rule for its type, worth-buying drops in the
   release window, sell signals, items past `max_hold_days`, stale prices.
   With none of those it says "Nothing needs you right now." Under it, what is
-  only worth knowing: pages open above your max price, unpriced items.
+  only worth knowing: pages open above your price rule, unpriced items.
 - **Overview**: binder value, with the gain on what you bought and the value
-  of pack pulls on its own line; budget left this month; store pages at your
-  max price; sell signals ("—" with the day they can start while there are
+  of pack pulls on its own line; budget left this month; store pages within
+  your price rules; sell signals ("—" with the day they can start while there are
   too few daily prices). From the second day of prices: the binder's value
   over time (what you hold today, at each day's prices) and the biggest moves
   since about a week ago (items at $5 or more). Value by set, and your 12
@@ -89,15 +89,15 @@ bookmark opens that tab; printing prints every tab.
 - **Stock, Drops, Sell signals, Budget**: the same tables the skills print.
   The rule behind each one is behind its "i" button, so the tables stay short.
   A drop whose MSRP is over its type's price rule says "Over your max" and is
-  never worth buying; a store page's max is the lower of its own max and its
-  type's rule.
+  never worth buying. Store pages are judged by the same rule, at every store:
+  a page has no max of its own.
 - **Settings**: every rule in `cards/config.json`, in groups: the price rules
   (booster box, ETB, bundle, Ultra-Premium Collection, Super-Premium
   Collection, poster collection, tech sticker collection, tin, mini tin,
   blister and everything else, each a max per item before tax), the budget, the sell rule, drops and store checks, release
-  day, shipping and grading, and each store page's max price. Values are
+  day, shipping and grading. Values are
   checked as you type, with the reason under the field. Save writes only what
-  changed and keeps the old file as `.bak`; if the files changed since the page
+  changed and keeps the old file as `.bak`; if the file changed since the page
   loaded (a run, another window) it says so and saves nothing. Opened as a file
   instead of from the app, the tab shows the same values and changes nothing.
 
