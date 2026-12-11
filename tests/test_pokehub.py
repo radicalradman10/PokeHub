@@ -3,6 +3,7 @@ import datetime
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -350,6 +351,17 @@ class Phone(Fixture):
         man, _ = self.phone(fetch=no_network)
         self.assertEqual(man["pictures"]["cached"], 3)
         self.assertEqual(len(man["files"]), 4)
+
+    def test_a_binder_of_a_couple_hundred_cards_gets_every_picture(self):
+        rows = [{"img": dash.PIC_HOST + "en/x/%d/low.webp" % i, "value": i} for i in range(230)]
+        data = {"binder": {"rows": rows}, "movers": {"up": [], "down": []}, "resale": {"items": []}}
+        self.assertEqual(len(dash.phone_picks(data, dash.PHONE_PICTURES)), 230)
+        self.assertLess(dash.PHONE_PICTURES, 256)                    # a first publish stays one call
+
+    def test_phones_show_the_pictures_in_lists(self):
+        with open(os.path.join(ROOT, "pokehub", "template.html"), encoding="utf-8") as fh:
+            css = fh.read().split("</style>")[0]
+        self.assertIsNone(re.search(r"\.thumb\s*\{[^}]*display:\s*none", css))
 
     def test_only_the_most_wanted_pictures_ship(self):
         man, data = self.phone(limit=1)

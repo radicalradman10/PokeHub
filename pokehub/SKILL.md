@@ -204,7 +204,8 @@ listed under Drops as released and not as worth buying.
 The app needs Python, so it runs on a computer. For an iPhone or iPad,
 `build --phone` writes `pokehub-phone/`: the same page, read only, with the
 card pictures it shows in `pics/` (the 12 most valuable, the movers, the sell
-signals, then by value, 60 at most; the rest show a blank card). A Claude page
+signals, then by value, 240 at most: a binder of a couple hundred cards gets
+them all; the rest show a blank card), in every list as well as the gallery. A Claude page
 loads no outside pictures, so they travel with it: each one is fetched from
 TCGdex once, with a pause between fetches, and an HTTP 403 or 429 stops the
 fetching (no retries). Settings is at `#rules` there, because claude.ai keeps

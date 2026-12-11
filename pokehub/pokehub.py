@@ -47,7 +47,8 @@ HISTORY_DAYS = 180
 MOVER_DAYS = 7
 MOVER_MIN_PRICE = 5.0
 NO_WINDOW = 0x08000000                             # Windows CREATE_NO_WINDOW
-PHONE_PICTURES = 60                                # card pictures the phone page carries, most wanted first
+PHONE_PICTURES = 240                               # card pictures the phone page carries, most wanted first
+                                                   # (a binder of a couple hundred cards gets them all; under 256 files a publish)
 PIC_HOST = "https://assets.tcgdex.net/"            # the only place pictures are fetched from
 PIC_MAX_BYTES = 300 * 1024
 PIC_PAUSE = 0.25                                   # seconds between picture fetches
