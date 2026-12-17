@@ -71,6 +71,21 @@ class Serve(unittest.TestCase):
         self.assertEqual(self.req("GET", "/", token=False, host="evil.example:%d" % self.port)[0], 403)
         self.assertEqual(self.req("POST", "/api/ping", b"", host="localhost:%d" % self.port)[0], 403)
 
+    def test_wrong_host_does_not_keep_the_helper_alive(self):
+        self.httpd.hub["last"] = 0
+        self.req("GET", "/", token=False, host="evil.example:%d" % self.port)
+        self.assertEqual(self.httpd.hub["last"], 0)
+
+    def test_unexpected_save_error_is_a_500(self):
+        real = hub.settings_save
+        hub.settings_save = lambda *a: 1 / 0
+        try:
+            status, body = self.req("POST", "/api/settings", {"base": "x", "config": {}})
+        finally:
+            hub.settings_save = real
+        self.assertEqual(status, 500)
+        self.assertIn(b"could not save", body)
+
     def test_foreign_origin_is_403(self):
         self.assertEqual(self.req("POST", "/api/ping", b"", origin="https://evil.example")[0], 403)
         self.assertEqual(self.req("POST", "/api/ping", b"", origin="http://127.0.0.1:%d" % self.port)[0], 204)

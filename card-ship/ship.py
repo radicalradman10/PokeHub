@@ -106,7 +106,7 @@ def read_config(data_dir):
 def read_csv(path):
     if not os.path.exists(path):
         return []
-    with open(path, newline="", encoding="utf-8") as fh:
+    with open(path, newline="", encoding="utf-8-sig") as fh:
         return [dict(r) for r in csv.DictReader(fh)]
 
 

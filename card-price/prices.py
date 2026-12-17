@@ -66,6 +66,9 @@ HOUR = 3600
 PRICE_TTL = 24 * HOUR     # show: a cached card is fine for a day
 UPDATE_TTL = 6 * HOUR     # update: we want today's price
 
+# same as card-collect/binder.py: one source per item, graded sales never mixed with raw prices
+SOURCE_PREF = ["tcgplayer-market", "ebay-sold", "user"]
+GRADED_RX = re.compile(r"^(PSA|BGS|CGC|SGC|TAG|ACE|BECKETT)\b", re.I)
 HEADER = ["date", "item_id", "name", "kind", "variant", "source", "price_usd", "price_eur"]
 VARIANT_ORDER = ("holofoil", "normal", "reverse-holofoil")
 TCGDEX_SOURCES = ("tcgplayer-market", "cardmarket-trend")
@@ -121,7 +124,7 @@ def cache_key(url):
 
 def _get_once_more(url):
     """http_get, with ONE more try after RETRY_WAIT seconds when TCGdex is briefly down
-    (5xx or no connection). Never for 403/429/404."""
+    (5xx or no answer): retries once. Never on 403/429 (or 404)."""
     try:
         return http_get(url)
     except HttpError as exc:
@@ -239,7 +242,7 @@ def parse_date(text, what="date"):
 def read_rows(path):
     if not os.path.isfile(path):
         return []
-    with open(path, encoding="utf-8", newline="") as fh:
+    with open(path, encoding="utf-8-sig", newline="") as fh:
         return [dict((k, (v or "").strip()) for k, v in r.items() if k) for r in csv.DictReader(fh)]
 
 
@@ -250,7 +253,13 @@ def append_rows(path, rows):
     if folder:
         os.makedirs(folder, exist_ok=True)
     new = not os.path.isfile(path) or os.path.getsize(path) == 0
+    if not new:
+        with open(path, "rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            missing_nl = fh.read(1) not in (b"\n", b"\r")
     with open(path, "a", encoding="utf-8", newline="") as fh:
+        if not new and missing_nl:
+            fh.write("\n")
         w = csv.DictWriter(fh, fieldnames=HEADER, extrasaction="ignore")
         if new:
             w.writeheader()
@@ -339,10 +348,14 @@ def movers(rows, days, today, top=10, min_price=0.0):
     before today - days. Items without a price that old are left out. Pure."""
     target = (today - datetime.timedelta(days=days)).isoformat()
     names, out, short = {}, [], []
+    raw = [r for r in rows if not GRADED_RX.match((r.get("variant") or "").strip())]
     for r in rows:
         names.setdefault(r.get("item_id"), r.get("name") or "")
     for iid in sorted(k for k in names if k):
-        pts = series(rows, iid, today=today)
+        have = set(r.get("source") for r in raw if r.get("item_id") == iid)
+        src = min(have, key=lambda s: (SOURCE_PREF.index(s) if s in SOURCE_PREF else len(SOURCE_PREF), s or "")) \
+            if have else None
+        pts = series(raw, iid, source=src, today=today) if src else []
         if not pts:
             continue
         before = [p for p in pts if p[0] <= target]

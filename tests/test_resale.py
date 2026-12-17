@@ -409,3 +409,17 @@ class Titles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuditFixes(unittest.TestCase):
+    def test_history_drops_graded_rows_and_averages_a_day(self):
+        r = lambda v, p: {"date": D(2026, 12, 1), "item_id": "x", "variant": v, "source": "s", "price": p, "name": ""}
+        _, pts, _ = resale.history([r("", 10.0), r("", 20.0), r("PSA 10", 900.0)], "x")
+        self.assertEqual(pts, [(D(2026, 12, 1), 15.0)])
+
+    def test_read_csv_handles_an_excel_bom(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "c.csv")
+            with open(p, "w", encoding="utf-8-sig", newline="") as fh:
+                fh.write("item_id,qty\r\nx,1\r\n")
+            self.assertEqual(resale.read_csv(p)[0]["item_id"], "x")

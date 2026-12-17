@@ -300,6 +300,7 @@ const D = /*__DATA__*/null;
       if (k === "class") n.className = v;
       else if (k === "text") n.textContent = v;
       else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else if (k === "href" && !/^(https?:|#)/i.test(String(v))) continue;   // no javascript: or data: links
       else n.setAttribute(k, v === true ? "" : v);
     }
     for (const c of kids.flat()) {

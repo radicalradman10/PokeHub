@@ -110,7 +110,8 @@ If the page in the browser shows a CAPTCHA, leave it to the user.
 `check` refuses to fetch a page again within `stores.min_minutes_between_checks`
 (5 minutes in the example config) unless you pass `--force`, waits 2 seconds
 between requests, and stops asking a store for the rest of the run after a
-403, a 429, a robot check or no answer. For a schedule, run `check` every
+403, a 429, a robot check or no answer. A page whose last result was blocked is
+skipped for `stores.blocked_cooldown_hours` (default 6) unless you pass `--force`. For a schedule, run `check` every
 `stores.check_every_minutes` (10 by default) from a scheduled task, on a
 short list of pages. Store terms of use vary and some forbid automated
 access: read them, keep the list short and the interval sane, and use the

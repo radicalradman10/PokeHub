@@ -178,5 +178,15 @@ class Cli(unittest.TestCase):
         self.assertEqual(row["name"], "Delta Reign Elite Trainer Box")
 
 
+class AuditFixes(unittest.TestCase):
+    def test_csv_with_excel_bom(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        p = os.path.join(d, "s.csv")
+        with open(p, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write("sale_id,name\n1,ETB\n")
+        self.assertEqual(ship.read_csv(p)[0]["sale_id"], "1")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -231,5 +231,21 @@ class Cli(unittest.TestCase):
         self.assertEqual(rows[0]["value"], "1077.81")
 
 
+class AuditFixes(unittest.TestCase):
+    def test_csv_with_excel_bom(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        p = os.path.join(d, "c.csv")
+        with open(p, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write("id,name\nx,Pikachu\n")
+        self.assertEqual(binder.read_csv(p)[0]["id"], "x")
+
+    def test_latest_price_averages_the_newest_day(self):
+        rows = [{"date": "2026-12-02", "item_id": "a", "variant": "holofoil", "source": "ebay-sold", "price": p}
+                for p in (10.0, 20.0)]
+        rows.append({"date": "2026-12-01", "item_id": "a", "variant": "holofoil", "source": "user", "price": 99.0})
+        self.assertEqual(binder.latest_price(rows, "a"), (15.0, "2026-12-02", "ebay-sold", False))
+
+
 if __name__ == "__main__":
     unittest.main()

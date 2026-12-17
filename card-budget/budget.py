@@ -53,6 +53,8 @@ import datetime
 import json
 import os
 import sys
+import time
+import contextlib
 
 DEFAULTS = {
     "budget": {
@@ -101,6 +103,35 @@ class BudgetError(ValueError):
 
 
 # ---------------------------------------------------------------- config and ledger
+
+@contextlib.contextmanager
+def data_lock(data_dir, wait=10.0, stale=60.0):
+    """Exclusive lock on the data folder, held across a command's read -> check -> write."""
+    os.makedirs(data_dir or ".", exist_ok=True)
+    path = os.path.join(data_dir or ".", ".lock")
+    end = time.time() + wait
+    while True:
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(path) > stale:
+                    os.remove(path)
+                    continue
+            except OSError:
+                continue
+            if time.time() > end:
+                raise BudgetError("%s is busy (another card-skill run holds %s); try again" % (data_dir, path))
+            time.sleep(0.1)
+    try:
+        yield
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
 
 def load_config(data_dir):
     """cards/config.json merged over the defaults, section by section. A missing file gives the
@@ -153,7 +184,7 @@ def read_ledger(path):
     if not path or not os.path.exists(path):
         return []
     rows = []
-    with open(path, encoding="utf-8", newline="") as fh:
+    with open(path, encoding="utf-8-sig", newline="") as fh:
         for r in csv.DictReader(fh):
             if not any((v or "").strip() for v in r.values() if isinstance(v, str)):
                 continue
@@ -161,7 +192,14 @@ def read_ledger(path):
             row["type"] = row.get("type", "").lower()
             row["qty"] = _qty(row.get("qty"))
             row["unit_price"] = _num(row.get("unit_price"))
-            row["amount"] = _num(row.get("amount"))
+            row["amount"] = _num(row.get("amount"), None)
+            try:
+                datetime.date.fromisoformat(row.get("date", ""))
+            except ValueError:
+                row["amount"] = None
+            if row["amount"] is None:
+                raise BudgetError("%s: bad row (date must be YYYY-MM-DD, amount a number): %s"
+                                  % (path, ",".join(str(v or "") for v in r.values() if isinstance(v, str))))
             rows.append(row)
     return rows
 
@@ -224,7 +262,7 @@ def month_spend(ledger, today):
             spent += _num(r.get("amount"))
         elif r.get("type") == "refund":
             spent -= _num(r.get("amount"))
-    return round(spent, 2)
+    return round(max(spent, 0.0), 2)  # a refund of an earlier month's buy makes no room
 
 
 def units_this_month(ledger, item, today):
@@ -610,6 +648,9 @@ def main(argv=None):
     try:
         if a.cmd == "check" and not (a.name or a.item_id):
             raise BudgetError("give --name or --item-id")
+        if a.cmd == "log":
+            with data_lock(a.dir):
+                return cmd_log(a)
         return {"check": cmd_check, "log": cmd_log, "status": cmd_status}[a.cmd](a)
     except BudgetError as e:
         print("budget.py: %s" % e, file=sys.stderr)

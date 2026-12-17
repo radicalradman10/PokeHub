@@ -211,7 +211,7 @@ class History(unittest.TestCase):
     def test_movers_compare_against_the_price_days_ago(self):
         found, short = prices.movers(self.ROWS, 7, D(2026, 12, 2))
         self.assertEqual([(m["item_id"], round(m["change_pct"], 1)) for m in found],
-                         [("a", 20.0), ("b", -10.0)])
+                         [("a", 33.3), ("b", -10.0)])
         self.assertEqual(found[0]["from_date"], "2026-11-25")
         self.assertEqual(short, ["c"])
         found, short = prices.movers(self.ROWS, 8, D(2026, 12, 2))
@@ -276,6 +276,31 @@ class Commands(Base):
         self.assertEqual(m["item_id"], "sealed/delta-reign-pc-etb")
         self.assertAlmostEqual(m["change_pct"], 100 * (140.45 - 527.97) / 527.97)
         self.assertEqual(self.calls, [])
+
+
+class AuditFixes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_excel_bom_is_read(self):
+        p = os.path.join(self.tmp, "p.csv")
+        with open(p, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write("date,item_id,price_usd\n2026-12-01,a,5\n")
+        self.assertEqual(prices.read_rows(p)[0]["date"], "2026-12-01")
+
+    def test_append_after_a_file_without_a_final_newline(self):
+        p = os.path.join(self.tmp, "p.csv")
+        with open(p, "w", encoding="utf-8", newline="") as fh:
+            fh.write(",".join(prices.HEADER) + "\r\n2026-12-01,a,,card,,user,5,")
+        prices.append_rows(p, [row("2026-12-02", "b", 6)])
+        self.assertEqual([r["item_id"] for r in prices.read_rows(p)], ["a", "b"])
+
+    def test_movers_ignore_graded_sales_and_other_sources(self):
+        rows = [row("2026-11-20", "a", 100), row("2026-12-02", "a", 101),
+                dict(row("2026-12-02", "a", 900, source="ebay-sold"), variant="PSA 10")]
+        found, _ = prices.movers(rows, 7, D(2026, 12, 2))
+        self.assertEqual([round(m["change_pct"], 1) for m in found], [1.0])
 
 
 if __name__ == "__main__":

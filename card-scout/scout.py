@@ -132,7 +132,7 @@ def cache_key(url):
 
 def _get_once_more(url):
     """http_get, with ONE more try after RETRY_WAIT seconds when TCGdex is briefly down
-    (5xx or no connection). Never for 403/429/404."""
+    (5xx or no answer): retries once. Never on 403/429 (or 404)."""
     try:
         return http_get(url)
     except HttpError as exc:

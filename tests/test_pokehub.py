@@ -161,6 +161,24 @@ class Build(Fixture):
         self.assertFalse(d["pokemon-day-2027-collection"]["over_max"])           # everything else: 200
         self.assertEqual(d["pokemon-day-2027-collection"]["ptype"], "other")
 
+    def test_drop_with_a_tba_msrp_still_builds(self):
+        self.rules(etb=55)
+        path = os.path.join(self.d, "drops.json")
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        for x in doc["drops"]:
+            if x["id"] == "delta-reign-pokemon-center-etb":
+                x["msrp"] = "TBA"
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        _, data = dash.build(self.d, today=TODAY)
+        d = dict((x["id"], x) for x in data["drops"]["drops"])
+        self.assertFalse(d["delta-reign-pokemon-center-etb"]["over_max"])
+
+    def test_links_only_http_or_hash(self):
+        with open(os.path.join(dash.HERE, "template.html"), encoding="utf-8") as fh:
+            self.assertIn('k === "href" && !/^(https?:|#)/i.test(String(v))) continue', fh.read())
+
     def test_stock_pages_use_their_types_price_rule(self):
         self.rules(etb=45)
         self.write("drops.json", {"drops": [{"id": "d1", "name": "Some Box", "product": "etb"}]})
@@ -451,6 +469,21 @@ class Door(unittest.TestCase):
             dash.urllib.request.urlopen, dash.PIC_PAUSE = real, pause
         self.assertIn("card-skill/1.0", seen[0][0])
         self.assertEqual(seen[0][1], 20)
+
+    def test_a_redirect_off_the_picture_host_is_refused(self):
+        real, pause = dash.urllib.request.urlopen, dash.PIC_PAUSE
+
+        class Resp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def geturl(self): return "https://evil.example/x.webp"
+            def read(self, n): return b"RIFF0000WEBP"
+        dash.urllib.request.urlopen, dash.PIC_PAUSE = (lambda req, timeout=None: Resp()), 0
+        try:
+            with self.assertRaises(dash.DashError):
+                dash.http_get("https://assets.tcgdex.net/en/sv/sv08.5/161/low.webp")
+        finally:
+            dash.urllib.request.urlopen, dash.PIC_PAUSE = real, pause
 
 
 if __name__ == "__main__":

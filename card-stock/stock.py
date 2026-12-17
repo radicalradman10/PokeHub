@@ -40,6 +40,8 @@ Politeness rules, all enforced:
     agents or works around a block. A store that does not answer is skipped for the run too.
   - A URL checked less than stores.min_minutes_between_checks ago (cards/config.json, default 5)
     is not fetched again unless you pass --force.
+  - A store whose page was blocked less than stores.blocked_cooldown_hours ago (default 6) is
+    skipped for the run unless you pass --force.
 
 Your price rules decide what is worth buying, at every store: the rule for the product's type
 (cards/config.json, budget.max_price_by_type, set in PokeHub's Settings; a type with no rule uses
@@ -84,7 +86,7 @@ AVAIL = {
     "reserved": "out_of_stock",
 }
 PRODUCT_TYPES = ("product", "productgroup", "individualproduct", "productmodel", "someproducts")
-DEFAULT_STORES = {"check_every_minutes": 10, "min_minutes_between_checks": 5}
+DEFAULT_STORES = {"check_every_minutes": 10, "min_minutes_between_checks": 5, "blocked_cooldown_hours": 6}
 BLOCK_TITLES = ("robot or human", "access denied", "just a moment", "attention required",
                 "pardon our interruption", "are you a robot", "are you a human", "security check",
                 "too many requests", "request blocked", "verify you are human", "captcha")
@@ -142,6 +144,8 @@ def to_price(value):
         return None
     if isinstance(value, (int, float)):
         return round(float(value), 2) if value > 0 else None
+    if re.search(r"\d,\d{2}(?!\d)|\d \d{3}\b", str(value)):
+        return None  # "1.299,99 €" or "1 299.00": decimal comma or space groups, too ambiguous to guess
     m = re.search(r"\d[\d,]*(?:\.\d+)?", str(value))
     if not m:
         return None
@@ -186,22 +190,23 @@ def flatten_offers(offers):
     return out
 
 
-def _walk(node, found):
-    """Collect product nodes and bare offers, in document order, through lists and @graph."""
+def _walk(node, found, top=True):
+    """Collect (node, top) for product nodes and bare offers, in document order, through lists and
+    @graph. top is False inside an ItemList (itemListElement/item)."""
     if isinstance(node, list):
         for n in node:
-            _walk(n, found)
+            _walk(n, found, top)
         return
     if not isinstance(node, dict):
         return
     types = _types(node)
     if any(t in PRODUCT_TYPES for t in types):
-        found["products"].append(node)
+        found["products"].append((node, top))
     elif any(t in ("offer", "aggregateoffer") for t in types):
-        found["offers"].append(node)
+        found["offers"].append((node, top))
     for k in ("@graph", "mainEntity", "itemListElement", "item"):
         if k in node:
-            _walk(node[k], found)
+            _walk(node[k], found, top and k in ("@graph", "mainEntity"))
 
 
 def _product_offers(p):
@@ -259,7 +264,9 @@ def parse_jsonld(text):
     blocks, bad = _ld_blocks(text)
     found = {"products": [], "offers": []}
     for b in blocks:
-        _walk(b, found)
+        _walk(b, found, top=True)
+    for kind in ("products", "offers"):  # a list of related products only counts if the page has nothing else
+        found[kind] = [n for n, t in found[kind] if t] or [n for n, t in found[kind]]
     name, price_only = None, None
     for p in found["products"]:
         offers = _product_offers(p)
@@ -472,6 +479,7 @@ def check_items(items, previous, stores_cfg, now=None, force=False, pause=None, 
     sleep = sleep or time.sleep
     prev = dict((r.get("url"), r) for r in (previous or {}).get("results", []) if r.get("url"))
     min_gap = float(stores_cfg.get("min_minutes_between_checks") or 0)
+    cooldown = float(stores_cfg.get("blocked_cooldown_hours") or 0)
     stopped = {}
     results, new, notes = [], [], []
     fetched = 0
@@ -489,6 +497,12 @@ def check_items(items, previous, stores_cfg, now=None, force=False, pause=None, 
                 results.append(dict(old))
                 notes.append("not fetched: %s at %s, checked %d min ago (minimum %s min; --force to override)"
                              % (item.get("name") or url, store, int(age), _n(min_gap)))
+                continue
+            if old.get("via") == "blocked" and age < cooldown * 60:
+                results.append(dict(old))
+                stopped.setdefault(store.lower(), "was blocked %d min ago" % int(age))
+                notes.append("skipped: %s at %s was blocked %d min ago (cooldown %s h; --force to override)"
+                             % (item.get("name") or url, store, int(age), _n(cooldown)))
                 continue
         if store.lower() in stopped:
             r = dict(base, status="unknown", price=None, checked_at=now.isoformat(), http=None, via="blocked",

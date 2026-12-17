@@ -350,5 +350,36 @@ class Cli(Net):
         self.assertEqual(code, 1)
 
 
+class AuditFixes(Net):
+    def test_ambiguous_prices_are_unknown(self):
+        self.assertIsNone(stock.to_price("1.299,99 \u20ac"))
+        self.assertIsNone(stock.to_price("USD 1 299.00"))
+        self.assertEqual(stock.to_price("$1,299.99"), 1299.99)
+        self.assertEqual(stock.to_price("49.99 USD"), 49.99)
+
+    def test_related_products_list_does_not_win_over_the_product(self):
+        ld = [{"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "item": {
+                  "@type": "Product", "name": "Other", "offers": {"@type": "Offer", "price": "49.99",
+                  "availability": "https://schema.org/InStock"}}}]},
+              {"@type": "Product", "name": "Real", "offers": {"@type": "Offer", "price": "59.99",
+               "availability": "https://schema.org/OutOfStock"}}]
+        html = "<script type=\"application/ld+json\">%s</script>" % json.dumps(ld)
+        r = stock.parse_jsonld(html)
+        self.assertEqual((r["status"], r["price"]), ("out_of_stock", 59.99))
+
+    def test_recently_blocked_store_is_skipped_unless_forced(self):
+        url = "https://b.example/1"
+        prev = {"results": [{"url": url, "store": "B", "via": "blocked", "status": "unknown",
+                             "checked_at": "2026-12-02T19:30:00-05:00"}]}
+        items = [{"name": "X", "store": "B", "url": url}, {"name": "Y", "store": "B", "url": url + "x"}]
+        fake = self.use({url: page("bare-offer.html"), url + "x": page("bare-offer.html")})
+        stores = {"min_minutes_between_checks": 5, "blocked_cooldown_hours": 6}
+        res, _, notes = stock.check_items(items, prev, stores, NOW, sleep=lambda s: None)
+        self.assertEqual(fake.calls, [])
+        self.assertTrue(any("was blocked 120 min ago" in n for n in notes))
+        stock.check_items(items, prev, stores, NOW, force=True, sleep=lambda s: None)
+        self.assertEqual(len(fake.calls), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,6 +49,7 @@ On Windows run Python as `python` (or `py`) if `python3` is not found.
 | `cards/drops.json` | upcoming drops and their scores (card-scout) |
 | `cards/stock.json`, `cards/watch.json` | the last stock check and the pages it checks (card-stock) |
 | `cards/config.json.bak` | the file as it was before the last save from Settings |
+| `cards/config.json.bak-YYYYmmdd-HHMMSS` | a dated copy before each save; the newest 10 are kept |
 | `cards/ledger.csv`, `cards/config.json` | the budget and the rules (card-budget, card-resale); Settings writes `config.json` |
 | `cards/orders.json`, `cards/listings/*.json` | proposed orders and listing drafts (card-resale, card-snipe) |
 | `cards/cache/collect-card-*.json` | the card pictures' addresses, from card-collect's TCGdex lookups |
@@ -97,7 +98,7 @@ bookmark opens that tab; printing prints every tab.
   blister and everything else, each a max per item before tax), the budget, the sell rule, drops and store checks, release
   day, shipping and grading. Values are
   checked as you type, with the reason under the field. Save writes only what
-  changed and keeps the old file as `.bak`; if the file changed since the page
+  changed and keeps the old file as `.bak` (plus a dated `.bak-YYYYmmdd-HHMMSS`, newest 10 kept); if the file changed since the page
   loaded (a run, another window) it says so and saves nothing. Opened as a file
   instead of from the app, the tab shows the same values and changes nothing.
 

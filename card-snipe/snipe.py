@@ -22,7 +22,8 @@ Every command takes --dir (the data folder, default cards) and --json. --today Y
 Order status: proposed -> ready -> confirmed -> bought, or missed / cancelled.
 
   plan      writes or updates the order in cards/orders.json and runs card-budget's
-            check_purchase against the month the money is spent (the release day), counting the
+            check_purchase against the month the money is spent (the release day; today for a
+            pre-order; confirm and bought reuse that day), counting the
             other ready and confirmed orders as already spent. status "ready" only when the budget
             says PASS (which includes your price rule for the product's type, set in PokeHub's
             Settings) and the quantity is within the store's per-customer limit (when known). A
@@ -58,9 +59,9 @@ OPEN = ("proposed", "ready", "confirmed")
 SNIPE_DEFAULTS = {"arrive_minutes_early": 10, "refresh_seconds": 15}
 COLLECTION_HEADER = ["item_id", "name", "kind", "set", "variant", "qty", "cost_each", "bought_on", "store",
                      "grade", "status", "sold_on", "sold_price", "note"]
-YES_WORDS = ("yes", "y", "yep", "yeah")
+YES_WORDS = ("yes", "yep", "yeah")
 DOUBT_WORDS = {"no", "not", "dont", "don't", "wait", "cancel", "stop", "but", "maybe", "later", "hold",
-               "unless", "if", "only", "after", "hmm", "nope"}
+               "unless", "if", "only", "after", "hmm", "nope", "right"}
 BATCH_WORDS = {"all", "every", "everything", "rest", "remaining", "orders"}
 CENT = 0.005
 
@@ -98,7 +99,7 @@ def write_json(path, data):
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = path + ".%d.tmp" % os.getpid()
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
@@ -206,7 +207,7 @@ def parse_yes(reply, order, total):
     if DOUBT_WORDS & set(words[1:]):
         return False, "the reply has a condition or a doubt in it; ask again"
     nums = [_num(n) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", raw)]
-    allowed = [float(order["qty"]), float(total), float(order.get("price_each") or 0)]
+    allowed = [float(order["qty"]), float(total)]
     for n in nums:
         if n is None or not any(abs(n - a) < CENT for a in allowed):
             return False, "the reply says %s, but this order is %d x %s for %s" % (
@@ -260,7 +261,10 @@ def plan_problems(order):
 
 
 def budget_day(order, now):
-    """The month the money is spent: the release day, or today if that is later."""
+    """The day the money is spent: today for a pre-order (charged when placed), else the release day
+    or today if that is later. plan, confirm and bought each work it out with this same rule."""
+    if order.get("preorder"):
+        return now.date().isoformat()
     rel = parse_time(order["release_at"]).date()
     today = now.date()
     return max(rel, today).isoformat()
@@ -349,6 +353,7 @@ def cmd_plan(a):
     problems = plan_problems(order)
     day = budget_day(order, now)
     res = budget_check(budget, cfg, a.dir, doc, order, day)
+    order["budget_day"] = day
     had_yes = bool(order.get("yes_text"))
     order.update(budget=res["verdict"], total=res["total"], planned_total=res["total"],
                  budget_month=res["month"], budget_reasons=res["reasons"], problems=problems,
@@ -519,7 +524,7 @@ def cmd_confirm(a):
     total = round(float(a.total), 2)
     if total <= 0:
         raise SnipeError("--total must be the checkout total, a positive number")
-    res = budget_check(budget, cfg, a.dir, doc, o, (a.today or now.date().isoformat()), total)
+    res = budget_check(budget, cfg, a.dir, doc, o, budget_day(o, now), total)
     if res["verdict"] != "PASS":
         print("Not recorded: the budget check BLOCKs %s at %s:" % (o["id"], money(total)))
         for r in res["reasons"]:
@@ -552,7 +557,7 @@ def add_collection(path, row):
         os.makedirs(d, exist_ok=True)
     header = COLLECTION_HEADER
     if os.path.exists(path) and os.path.getsize(path) > 0:
-        with open(path, encoding="utf-8", newline="") as fh:
+        with open(path, encoding="utf-8-sig", newline="") as fh:
             first = next(csv.reader(fh), None)
         if first:
             header = first
@@ -566,6 +571,11 @@ def add_collection(path, row):
         w.writerow(dict((k, row.get(k, "")) for k in header))
 
 
+def _mine(row, o):
+    note = str(row.get("note") or "").strip()
+    return note == o["id"] or note.endswith("(%s)" % o["id"])
+
+
 def cmd_bought(a):
     budget, cfg, doc, now = _ctx(a)
     o = find(doc, a.id)
@@ -574,23 +584,32 @@ def cmd_bought(a):
                          "without the user's yes here; if you bought it yourself, log it with "
                          "card-budget: budget.py log buy" % (o["id"], o.get("status")))
     total = round(float(a.total), 2)
-    day = a.today or now.date().isoformat()
+    day = budget_day(o, now)
     warn = ""
     if abs(total - float(o.get("total") or 0)) > CENT:
         warn = "the charged total %s differs from the %s you said yes to; check the receipt" % (
             money(total), money(o.get("total") or 0))
     note = "order %s (%s)" % (a.order_no, o["id"]) if a.order_no else o["id"]
-    budget.append_ledger(os.path.join(a.dir, "ledger.csv"), {
-        "date": day, "type": "buy", "item_id": o.get("item_id", ""), "name": o["name"], "qty": o["qty"],
-        "unit_price": o["price_each"], "amount": total, "store": o["store"], "note": note})
+    # re-run after a crash: skip what an earlier run already wrote (the note holds the order id)
+    led_path = os.path.join(a.dir, "ledger.csv")
+    if not any(_mine(r, o) for r in budget.read_ledger(led_path)):
+        budget.append_ledger(led_path, {
+            "date": day, "type": "buy", "item_id": o.get("item_id", ""), "name": o["name"], "qty": o["qty"],
+            "unit_price": o["price_each"], "amount": total, "store": o["store"], "note": note})
     drops = read_json(os.path.join(a.dir, "drops.json"), {"drops": []})
     drop = next((d for d in drops.get("drops", []) if d.get("id") == o.get("drop_id")), {}) or {}
     iid = o.get("item_id", "")
-    add_collection(os.path.join(a.dir, "collection.csv"), {
-        "item_id": iid, "name": o["name"], "kind": "sealed" if iid.startswith("sealed/") or not iid else "card",
-        "set": drop.get("set", ""), "variant": "", "qty": o["qty"], "cost_each": "%.2f" % (total / int(o["qty"])),
-        "bought_on": day, "store": o["store"], "grade": "", "status": "incoming", "sold_on": "",
-        "sold_price": "", "note": note})
+    coll_path = os.path.join(a.dir, "collection.csv")
+    done = False
+    if os.path.exists(coll_path):
+        with open(coll_path, encoding="utf-8-sig", newline="") as fh:
+            done = any(_mine(r, o) for r in csv.DictReader(fh))
+    if not done:
+        add_collection(coll_path, {
+            "item_id": iid, "name": o["name"], "kind": "sealed" if iid.startswith("sealed/") or not iid else "card",
+            "set": drop.get("set", ""), "variant": "", "qty": o["qty"], "cost_each": "%.2f" % (total / int(o["qty"])),
+            "bought_on": day, "store": o["store"], "grade": "", "status": "incoming", "sold_on": "",
+            "sold_price": "", "note": note})
     o.update(status="bought", order_no=a.order_no or "", bought_at=now.isoformat(), total=total)
     if warn:
         o["note"] = (o.get("note", "") + "; " if o.get("note") else "") + warn
@@ -692,13 +711,16 @@ def main(argv=None):
         ap.print_help()
         return 1
     try:
-        if a.cmd == "missed":
-            return _close(a, "missed")
-        if a.cmd == "cancel":
-            return _close(a, "cancelled")
+        if a.cmd in ("plan", "confirm", "bought", "missed", "cancel"):
+            with load_budget().data_lock(a.dir):
+                if a.cmd == "missed":
+                    return _close(a, "missed")
+                if a.cmd == "cancel":
+                    return _close(a, "cancelled")
+                return {"plan": cmd_plan, "confirm": cmd_confirm, "bought": cmd_bought}[a.cmd](a)
         return {"plan": cmd_plan, "ready": cmd_ready, "countdown": cmd_countdown, "confirm": cmd_confirm,
                 "bought": cmd_bought, "list": cmd_list}[a.cmd](a)
-    except SnipeError as e:
+    except (SnipeError, ValueError) as e:  # ValueError: card-budget's BudgetError (bad ledger, busy lock)
         print("snipe.py: %s" % e, file=sys.stderr)
         return 1
 

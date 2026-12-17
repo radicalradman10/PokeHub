@@ -158,7 +158,7 @@ def today_of(s):
 def read_csv(path):
     if not os.path.exists(path):
         return []
-    with open(path, newline="", encoding="utf-8") as fh:
+    with open(path, newline="", encoding="utf-8-sig") as fh:
         return [dict(r) for r in csv.DictReader(fh)]
 
 
@@ -265,7 +265,10 @@ def latest_price(prices, item_id, grade="", variant=""):
     day = [r for r in rows if r["date"] == last]
     day.sort(key=lambda r: (SOURCE_PREF.index(r["source"]) if r["source"] in SOURCE_PREF else len(SOURCE_PREF),
                             r["source"]))
-    return day[0]["price"], last, day[0]["source"], raw
+    src = day[0]["source"]
+    # several rows that day for this source and variant: their average, as prices.series() does
+    same = [r["price"] for r in day if r["source"] == src and r["variant"].lower() == day[0]["variant"].lower()]
+    return sum(same) / len(same), last, src, raw
 
 
 def valuation(collection, prices, today):

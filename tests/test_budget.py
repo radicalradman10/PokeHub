@@ -316,3 +316,43 @@ class PriceRules(unittest.TestCase):
                                 "--product", "blister", "--today", "2027-01-10"])
         self.assertEqual(code, 1)
         self.assertIn("price rule: $19.99 each is over your blister max of $15.00", out)
+
+
+class AuditFixes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ledger(self, body):
+        p = os.path.join(self.d, "ledger.csv")
+        with open(p, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write("date,type,item_id,name,qty,unit_price,amount,store,note\r\n" + body)
+        return p
+
+    def test_the_data_lock_is_exclusive_and_clears_a_stale_one(self):
+        with budget.data_lock(self.d):
+            with self.assertRaises(budget.BudgetError):
+                with budget.data_lock(self.d, wait=0.2):
+                    pass
+        lock = os.path.join(self.d, ".lock")
+        open(lock, "w").close()
+        os.utime(lock, (0, 0))
+        with budget.data_lock(self.d, wait=0.2):
+            pass
+        self.assertFalse(os.path.exists(lock))
+
+    def test_a_bad_date_or_amount_is_an_error_not_skipped(self):
+        for row in ("12/1/2026,buy,,x,1,10,10,,\r\n", "2026-12-01,buy,,x,1,10,,,\r\n"):
+            with self.assertRaises(budget.BudgetError) as e:
+                budget.read_ledger(self.ledger(row))
+            self.assertIn(row.split(",")[0], str(e.exception))
+
+    def test_a_bom_ledger_reads_its_first_column(self):
+        self.assertEqual(budget.read_ledger(self.ledger("2026-12-01,buy,,x,1,10,10,,\r\n"))[0]["date"], "2026-12-01")
+
+    def test_a_refund_of_last_months_buy_makes_no_room(self):
+        rows = [{"date": "2026-12-03", "type": "refund", "amount": 50.0}]
+        self.assertEqual(budget.month_spend(rows, "2026-12-10"), 0)

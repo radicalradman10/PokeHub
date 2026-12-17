@@ -212,9 +212,9 @@ class Yes(unittest.TestCase):
              "planned_total": 32.38}
 
     def test_what_counts(self):
-        good = ["yes", "Yes!", "y", "yes, buy 2 for $32.38", "yes please", "yes buy 2"]
+        good = ["yes", "Yes!", "yes, buy 2 for $32.38", "yes please", "yes buy 2"]
         bad = ["", "ok", "sure", "go for it", "do it", "yes?", "yes but only 1", "yes to all", "yes, buy 3",
-               "yes, buy 2 for $30", "no", "yes wait", "yes if it is under 30"]
+               "yes, buy 2 for $30", "no", "y", "yes 14.99", "yes right", "yes wait", "yes if it is under 30"]
         for r in good:
             self.assertTrue(snipe.parse_yes(r, self.ORDER, 32.38)[0], r)
         for r in bad:
@@ -308,3 +308,26 @@ class Bought(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuditFixes(Base):
+    def test_bought_twice_logs_once(self):
+        self.run_cli(PLAN)
+        self.confirm("yes")
+        self.run_cli(["bought", ID, "--total", "32.38", "--order-no", "X1", "--now", DROP_NOW])
+        o = self.orders()
+        for x in o:
+            x["status"] = "confirmed"  # as if the first run crashed before saving orders.json
+        snipe.write_json(os.path.join(self.d, "orders.json"), {"orders": o})
+        self.run_cli(["bought", ID, "--total", "32.38", "--order-no", "X1", "--now", DROP_NOW])
+        for f in ("ledger.csv", "collection.csv"):
+            with open(os.path.join(self.d, f), encoding="utf-8", newline="") as fh:
+                self.assertEqual(len(list(csv.DictReader(fh))), 1, f)
+
+    def test_a_preorder_is_budgeted_on_the_day_it_is_placed(self):
+        self.run_cli(plan_args(extra=["--preorder"]))
+        o = self.order()
+        self.assertEqual((o["budget_month"], o["budget_day"]), ("2026-12", "2026-12-02"))
+        code, out, _ = self.confirm("yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("January 2027", out)

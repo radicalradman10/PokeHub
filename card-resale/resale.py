@@ -52,6 +52,7 @@ Not financial advice. Prices fall too; sealed product can fall below retail.
 """
 
 import argparse
+import contextlib
 import csv
 import datetime
 import importlib.util
@@ -143,7 +144,7 @@ def write_json(path, doc):
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = path + ".%d.tmp" % os.getpid()
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
@@ -153,7 +154,7 @@ def write_json(path, doc):
 def read_csv(path):
     if not os.path.exists(path):
         return []
-    with open(path, newline="", encoding="utf-8") as fh:
+    with open(path, newline="", encoding="utf-8-sig") as fh:
         return [dict(r) for r in csv.DictReader(fh)]
 
 
@@ -161,7 +162,7 @@ def write_csv(path, rows, fields):
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = path + ".%d.tmp" % os.getpid()
     with open(tmp, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
@@ -240,8 +241,12 @@ def _pick_source(rows):
     return sorted(counts, key=rank)[0] if counts else ""
 
 
+GRADED_RX = re.compile(r"^(PSA|BGS|CGC|SGC|TAG|ACE|BECKETT)\b", re.I)  # same as card-collect/binder.py
+
+
 def history(prices, item_id, grade="", source=None):
-    """(source, [(date, price)], raw_for_graded): one source, one price per day, oldest first."""
+    """(source, [(date, price)], raw_for_graded): one source, one price per day (that day's rows
+    averaged, as card-price does), oldest first. With no grade, graded variant rows are left out."""
     rows = [r for r in prices if r["item_id"] == item_id]
     raw_for_graded = False
     if grade:
@@ -250,12 +255,14 @@ def history(prices, item_id, grade="", source=None):
             rows = graded
         else:
             raw_for_graded = bool(rows)
+    else:
+        rows = [r for r in rows if not GRADED_RX.match(r["variant"])]
     src = source or _pick_source(rows)
     by_day = {}
     for r in rows:
         if r["source"] == src:
-            by_day[r["date"]] = r["price"]
-    return src, sorted(by_day.items()), raw_for_graded
+            by_day.setdefault(r["date"], []).append(r["price"])
+    return src, sorted((d, sum(v) / len(v)) for d, v in by_day.items()), raw_for_graded
 
 
 # ---------- the peak rule ----------
@@ -865,150 +872,154 @@ def main(argv=None):
         ap.print_help()
         return 1
     try:
-        today = today_of(a.today)
-        d = a.dir
-        coll_path = os.path.join(d, "collection.csv")
-        if a.cmd == "fees":
-            s = settings(read_config(d))
-            market = a.market or s["marketplace"]
-            table = load_fees()
-            res = fee_calc(a.price, market, a.qty, a.shipping, a.tax_pct, table)
-            other = fee_calc(a.price, "tcgplayer" if market == "ebay" else "ebay", a.qty, a.shipping, a.tax_pct, table)
-            if a.json:
-                out = dict(res)
-                out["other"] = other
-                if a.cost is not None:
-                    out["profit"] = cents(res["net"] - a.cost * a.qty)
-                print(json.dumps(out, indent=2))
-            else:
-                print(fees_report(res, other, a.cost))
-            return 0
-        if a.cmd == "peak":
-            s = settings(read_config(d))
-            res = peak_item(read_csv(coll_path), read_prices(os.path.join(d, "prices.csv")), a.item_id, s, today,
-                            a.source)
-            print(json.dumps(res, indent=2) if a.json else peak_report(res))
-            return 0
-        if a.cmd == "weekly":
-            drops_doc = read_json(os.path.join(d, "drops.json"))
-            orders_path = os.path.join(d, "orders.json")
-            orders_doc = read_json(orders_path, {"orders": []}) or {"orders": []}
-            orders = orders_doc.setdefault("orders", [])
-            s0 = settings(read_config(d))
-            horizon = today + datetime.timedelta(days=s0["horizon_days"])
-            need_budget = any(x.get("worth_it") and today.isoformat() <= str(x.get("release", "")) <= horizon.isoformat()
-                              for x in (drops_doc or {}).get("drops", []))
-            budget = load_budget()
-            if budget is None and need_budget:
-                raise ResaleError("card-budget/budget.py is missing: run /card-budget (install the whole card-skill "
-                                  "pack, folders side by side), then run this again")
-            cfg = budget.load_config(d) if budget else read_config(d)
-            s = settings(cfg)
-            ledger = budget.read_ledger(os.path.join(d, "ledger.csv")) if budget else []
-            plan = plan_drops(drops_doc, orders, ledger, read_json(os.path.join(d, "watch.json"), {}),
-                              read_json(os.path.join(d, "stock.json"), {}), cfg, s, budget, today) if budget else \
-                {"new": [], "blocked": [], "already": [], "skipped": [], "watching": []}
-            held = check_holdings(read_csv(coll_path), read_prices(os.path.join(d, "prices.csv")), s, today)
-            if plan["new"] and not a.no_write:
-                orders.extend(x["order"] for x in plan["new"])
-                write_json(orders_path, orders_doc)
-            if a.json:
-                print(json.dumps({"today": today.isoformat(), "proposed": [x["order"] for x in plan["new"]],
-                                  "blocked": [{"drop_id": x["drop"].get("id"), "reasons": (x["result"] or {}).get("reasons")}
-                                              for x in plan["blocked"]],
-                                  "already": [x["order"].get("id") for x in plan["already"]],
-                                  "watching": [{"drop_id": x.get("id"), "score": x.get("score"),
-                                                "release": x.get("release")} for x in plan["watching"]],
-                                  "held": held, "written": bool(plan["new"]) and not a.no_write}, indent=2, default=str))
-            else:
-                print(weekly_report(plan, held, today, drops_doc, s))
-                if plan["new"]:
-                    print("Wrote %d proposed order%s to %s." % (len(plan["new"]), "" if len(plan["new"]) == 1 else "s",
-                                                               orders_path) if not a.no_write
-                          else "--no-write: %s not changed." % orders_path)
-            return 0
-        if a.cmd == "list":
-            s = settings(read_config(d))
-            market = a.market or s["marketplace"]
-            h = holding(read_csv(coll_path), a.item_id)
-            if not h:
-                raise ResaleError("%s is not held in cards/collection.csv (add it with /card-collect)" % a.item_id)
-            price = a.price
-            if price is None:
-                src, pts, _ = history(read_prices(os.path.join(d, "prices.csv")), a.item_id, h["grade"])
-                if not pts:
-                    raise ResaleError("no price for %s in cards/prices.csv: pass --price" % a.item_id)
-                price = pts[-1][1]
-            h["handling_days"] = s["handling_days"]
-            ship = load_module(os.path.abspath(SHIP_PATH), "card_ship")
-            choice = None
-            if ship:
-                kind = h["kind"] or ("sealed" if a.item_id.startswith("sealed/") else "card")
-                product = "other"
-                if kind == "sealed":
-                    slug = a.item_id.split("/")[-1]
-                    product = next((p for p in ship.PRODUCTS if slug.endswith("-" + p) or slug == p), "other")
-                choice = ship.choose(price, kind, product, bool(h["grade"]), 1, market)
-            fee = fee_calc(price, market)
-            doc = draft_listing(h, card_cache(d, a.item_id), price, market, today, a.condition, choice, fee)
-            path = listing_path(d, a.item_id)
-            old = read_json(path)
-            if old and old.get("status") in ("listed", "sold"):
-                raise ResaleError("%s is already %s (%s)" % (a.item_id, old.get("status"), path))
-            write_json(path, doc)
-            print(json.dumps(doc, indent=2, ensure_ascii=False) if a.json else listing_report(doc, path, s))
-            return 0
-        if a.cmd == "posted":
-            path = listing_path(d, a.item_id)
-            doc = read_json(path)
-            if not doc:
-                raise ResaleError("no draft at %s: run resale.py list %s first" % (path, a.item_id))
-            doc["status"] = "listed"
-            doc["listed_on"] = today.isoformat()
-            if a.url:
-                doc["url"] = a.url
-            write_json(path, doc)
-            rows = read_csv(coll_path)
-            for r in rows:
-                if r.get("item_id") == a.item_id and r.get("status", "held") == "held":
-                    r["status"] = "listed"
-            write_csv(coll_path, rows, COLLECTION_FIELDS)
-            print("Marked %s listed (%s)." % (a.item_id, path))
-            return 0
-        if a.cmd == "sold":
-            s = settings(read_config(d))
-            market = a.market or s["marketplace"]
-            rows, sold, cost = record_sale(read_csv(coll_path), a.item_id, a.qty, a.price, today.isoformat())
-            fee = a.fees if a.fees is not None else fee_calc(a.price, market, int(math.ceil(a.qty)), a.shipping)["fees"]
-            name = sold[0].get("name", "")
-            write_csv(coll_path, rows, COLLECTION_FIELDS)
-            led = os.path.join(d, "ledger.csv")
-            led_rows = read_csv(led) + ledger_rows(a.item_id, name, a.qty, a.price, a.shipping, fee, market,
-                                                   a.order_ref, today.isoformat())
-            write_csv(led, led_rows, LEDGER_FIELDS)
-            lp = listing_path(d, a.item_id)
-            doc = read_json(lp)
-            if doc:
-                doc["status"] = "sold"
-                write_json(lp, doc)
-            gross = cents(a.price * a.qty + a.shipping)
-            net = cents(gross - fee)
-            out = {"item_id": a.item_id, "name": name, "qty": a.qty, "price": a.price, "gross": gross, "fees": fee,
-                   "net": net, "cost": round(cost, 2), "profit": cents(net - cost), "order_ref": a.order_ref}
-            if a.json:
-                print(json.dumps(out, indent=2))
-            else:
-                print("Sold %s x %s for %s on %s (order %s)." % (_n(a.qty), name or a.item_id, money(a.price),
-                                                                MARKETS[market], a.order_ref))
-                print("Fees %s%s, you get %s; cost %s, profit %s (%s) before postage."
-                      % (money(fee), "" if a.fees is not None else " (worked out from fees.json; use --fees with "
-                                                                      "your invoice)", money(net), money(cost),
-                         money(net - cost), pct((net - cost) / cost * 100) if cost else "n/a"))
-                print("Wrote %s and %s." % (coll_path, led))
-                print("Ship it with /card-ship: ship.py log %s --value %s --order-ref %s (the order total: add the "
-                      "buyer's sales tax if you know it)" % (a.item_id, _n(gross), a.order_ref))
-            return 0
-    except ResaleError as e:
+        writes = a.cmd in ("weekly", "list", "posted", "sold") and not getattr(a, "no_write", False)
+        budget_mod = load_budget() if writes else None
+        # one run at a time on the data folder: read -> check -> write
+        with (budget_mod.data_lock(a.dir) if budget_mod else contextlib.nullcontext()):
+            today = today_of(a.today)
+            d = a.dir
+            coll_path = os.path.join(d, "collection.csv")
+            if a.cmd == "fees":
+                s = settings(read_config(d))
+                market = a.market or s["marketplace"]
+                table = load_fees()
+                res = fee_calc(a.price, market, a.qty, a.shipping, a.tax_pct, table)
+                other = fee_calc(a.price, "tcgplayer" if market == "ebay" else "ebay", a.qty, a.shipping, a.tax_pct, table)
+                if a.json:
+                    out = dict(res)
+                    out["other"] = other
+                    if a.cost is not None:
+                        out["profit"] = cents(res["net"] - a.cost * a.qty)
+                    print(json.dumps(out, indent=2))
+                else:
+                    print(fees_report(res, other, a.cost))
+                return 0
+            if a.cmd == "peak":
+                s = settings(read_config(d))
+                res = peak_item(read_csv(coll_path), read_prices(os.path.join(d, "prices.csv")), a.item_id, s, today,
+                                a.source)
+                print(json.dumps(res, indent=2) if a.json else peak_report(res))
+                return 0
+            if a.cmd == "weekly":
+                drops_doc = read_json(os.path.join(d, "drops.json"))
+                orders_path = os.path.join(d, "orders.json")
+                orders_doc = read_json(orders_path, {"orders": []}) or {"orders": []}
+                orders = orders_doc.setdefault("orders", [])
+                s0 = settings(read_config(d))
+                horizon = today + datetime.timedelta(days=s0["horizon_days"])
+                need_budget = any(x.get("worth_it") and today.isoformat() <= str(x.get("release", "")) <= horizon.isoformat()
+                                  for x in (drops_doc or {}).get("drops", []))
+                budget = load_budget()
+                if budget is None and need_budget:
+                    raise ResaleError("card-budget/budget.py is missing: run /card-budget (install the whole card-skill "
+                                      "pack, folders side by side), then run this again")
+                cfg = budget.load_config(d) if budget else read_config(d)
+                s = settings(cfg)
+                ledger = budget.read_ledger(os.path.join(d, "ledger.csv")) if budget else []
+                plan = plan_drops(drops_doc, orders, ledger, read_json(os.path.join(d, "watch.json"), {}),
+                                  read_json(os.path.join(d, "stock.json"), {}), cfg, s, budget, today) if budget else \
+                    {"new": [], "blocked": [], "already": [], "skipped": [], "watching": []}
+                held = check_holdings(read_csv(coll_path), read_prices(os.path.join(d, "prices.csv")), s, today)
+                if plan["new"] and not a.no_write:
+                    orders.extend(x["order"] for x in plan["new"])
+                    write_json(orders_path, orders_doc)
+                if a.json:
+                    print(json.dumps({"today": today.isoformat(), "proposed": [x["order"] for x in plan["new"]],
+                                      "blocked": [{"drop_id": x["drop"].get("id"), "reasons": (x["result"] or {}).get("reasons")}
+                                                  for x in plan["blocked"]],
+                                      "already": [x["order"].get("id") for x in plan["already"]],
+                                      "watching": [{"drop_id": x.get("id"), "score": x.get("score"),
+                                                    "release": x.get("release")} for x in plan["watching"]],
+                                      "held": held, "written": bool(plan["new"]) and not a.no_write}, indent=2, default=str))
+                else:
+                    print(weekly_report(plan, held, today, drops_doc, s))
+                    if plan["new"]:
+                        print("Wrote %d proposed order%s to %s." % (len(plan["new"]), "" if len(plan["new"]) == 1 else "s",
+                                                                   orders_path) if not a.no_write
+                              else "--no-write: %s not changed." % orders_path)
+                return 0
+            if a.cmd == "list":
+                s = settings(read_config(d))
+                market = a.market or s["marketplace"]
+                h = holding(read_csv(coll_path), a.item_id)
+                if not h:
+                    raise ResaleError("%s is not held in cards/collection.csv (add it with /card-collect)" % a.item_id)
+                price = a.price
+                if price is None:
+                    src, pts, _ = history(read_prices(os.path.join(d, "prices.csv")), a.item_id, h["grade"])
+                    if not pts:
+                        raise ResaleError("no price for %s in cards/prices.csv: pass --price" % a.item_id)
+                    price = pts[-1][1]
+                h["handling_days"] = s["handling_days"]
+                ship = load_module(os.path.abspath(SHIP_PATH), "card_ship")
+                choice = None
+                if ship:
+                    kind = h["kind"] or ("sealed" if a.item_id.startswith("sealed/") else "card")
+                    product = "other"
+                    if kind == "sealed":
+                        slug = a.item_id.split("/")[-1]
+                        product = next((p for p in ship.PRODUCTS if slug.endswith("-" + p) or slug == p), "other")
+                    choice = ship.choose(price, kind, product, bool(h["grade"]), 1, market)
+                fee = fee_calc(price, market)
+                doc = draft_listing(h, card_cache(d, a.item_id), price, market, today, a.condition, choice, fee)
+                path = listing_path(d, a.item_id)
+                old = read_json(path)
+                if old and old.get("status") in ("listed", "sold"):
+                    raise ResaleError("%s is already %s (%s)" % (a.item_id, old.get("status"), path))
+                write_json(path, doc)
+                print(json.dumps(doc, indent=2, ensure_ascii=False) if a.json else listing_report(doc, path, s))
+                return 0
+            if a.cmd == "posted":
+                path = listing_path(d, a.item_id)
+                doc = read_json(path)
+                if not doc:
+                    raise ResaleError("no draft at %s: run resale.py list %s first" % (path, a.item_id))
+                doc["status"] = "listed"
+                doc["listed_on"] = today.isoformat()
+                if a.url:
+                    doc["url"] = a.url
+                write_json(path, doc)
+                rows = read_csv(coll_path)
+                for r in rows:
+                    if r.get("item_id") == a.item_id and r.get("status", "held") == "held":
+                        r["status"] = "listed"
+                write_csv(coll_path, rows, COLLECTION_FIELDS)
+                print("Marked %s listed (%s)." % (a.item_id, path))
+                return 0
+            if a.cmd == "sold":
+                s = settings(read_config(d))
+                market = a.market or s["marketplace"]
+                rows, sold, cost = record_sale(read_csv(coll_path), a.item_id, a.qty, a.price, today.isoformat())
+                fee = a.fees if a.fees is not None else fee_calc(a.price, market, int(math.ceil(a.qty)), a.shipping)["fees"]
+                name = sold[0].get("name", "")
+                write_csv(coll_path, rows, COLLECTION_FIELDS)
+                led = os.path.join(d, "ledger.csv")
+                led_rows = read_csv(led) + ledger_rows(a.item_id, name, a.qty, a.price, a.shipping, fee, market,
+                                                       a.order_ref, today.isoformat())
+                write_csv(led, led_rows, LEDGER_FIELDS)
+                lp = listing_path(d, a.item_id)
+                doc = read_json(lp)
+                if doc:
+                    doc["status"] = "sold"
+                    write_json(lp, doc)
+                gross = cents(a.price * a.qty + a.shipping)
+                net = cents(gross - fee)
+                out = {"item_id": a.item_id, "name": name, "qty": a.qty, "price": a.price, "gross": gross, "fees": fee,
+                       "net": net, "cost": round(cost, 2), "profit": cents(net - cost), "order_ref": a.order_ref}
+                if a.json:
+                    print(json.dumps(out, indent=2))
+                else:
+                    print("Sold %s x %s for %s on %s (order %s)." % (_n(a.qty), name or a.item_id, money(a.price),
+                                                                    MARKETS[market], a.order_ref))
+                    print("Fees %s%s, you get %s; cost %s, profit %s (%s) before postage."
+                          % (money(fee), "" if a.fees is not None else " (worked out from fees.json; use --fees with "
+                                                                          "your invoice)", money(net), money(cost),
+                             money(net - cost), pct((net - cost) / cost * 100) if cost else "n/a"))
+                    print("Wrote %s and %s." % (coll_path, led))
+                    print("Ship it with /card-ship: ship.py log %s --value %s --order-ref %s (the order total: add the "
+                          "buyer's sales tax if you know it)" % (a.item_id, _n(gross), a.order_ref))
+                return 0
+    except (ResaleError, ValueError) as e:  # ValueError: card-budget's BudgetError
         print("resale.py: %s" % e, file=sys.stderr)
         return 1
     return 1

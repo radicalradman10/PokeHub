@@ -167,6 +167,7 @@ worth-it drops to `/card-stock` to watch the stores.
 - It never buys, reserves or joins a queue. That path is `/card-stock` then `/card-snipe`, and
   nothing is bought without the user's yes for that exact order.
 - It never works around a 403, a 429 or a CAPTCHA.
+- When TCGdex answers 5xx or does not answer at all, it retries once after a short wait (never on 403/429).
 
 ## Fine print
 

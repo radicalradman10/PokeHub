@@ -119,7 +119,24 @@ class Save(Base):
         before = open(os.path.join(self.d, "config.json"), "rb").read()
         settings.save(self.d, {"config": {"budget.reserve": 25}}, settings.current(self.d)["base"])
         self.assertEqual(open(os.path.join(self.d, "config.json.bak"), "rb").read(), before)
-        self.assertEqual(sorted(os.listdir(self.d)), ["config.json", "config.json.bak", "watch.json"])
+        names = sorted(os.listdir(self.d))
+        self.assertEqual([n for n in names if not n.startswith("config.json.bak-")],
+                         ["config.json", "config.json.bak", "watch.json"])
+        self.assertEqual(len(names), 4)
+
+    def test_save_keeps_the_newest_ten_dated_backups(self):
+        for i in range(12):
+            settings.save(self.d, {"config": {"budget.reserve": 20 + i}}, settings.current(self.d)["base"])
+        dated = [n for n in os.listdir(self.d) if n.startswith("config.json.bak-")]
+        self.assertEqual(len(dated), 10)
+        self.assertEqual(self.read("config.json.bak")["budget"]["reserve"], 30)
+
+    def test_save_refuses_a_config_that_is_not_an_object(self):
+        with open(os.path.join(self.d, "config.json"), "w") as fh:
+            fh.write("[1, 2]")
+        with self.assertRaises(settings.SettingsInvalid) as cm:
+            settings.save(self.d, {"config": {"budget.reserve": 25}}, _hub.settings_base(self.d))
+        self.assertIn("not a JSON object", cm.exception.errors["config"]["_"])
 
     def test_store_pages_have_no_max_to_save(self):
         # your price rules decide at every store: Settings never writes watch.json

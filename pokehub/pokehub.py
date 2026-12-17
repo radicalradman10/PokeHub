@@ -49,6 +49,7 @@ MOVER_MIN_PRICE = 5.0
 NO_WINDOW = 0x08000000                             # Windows CREATE_NO_WINDOW
 PHONE_PICTURES = 240                               # card pictures the phone page carries, most wanted first
                                                    # (a binder of a couple hundred cards gets them all; under 256 files a publish)
+BAK_KEEP = 10                                        # dated settings backups kept
 PIC_HOST = "https://assets.tcgdex.net/"            # the only place pictures are fetched from
 PIC_MAX_BYTES = 300 * 1024
 PIC_PAUSE = 0.25                                   # seconds between picture fetches
@@ -279,8 +280,11 @@ def drops_section(data_dir, today, budget=None, bcfg=None):
         x["ptype"] = budget.product_type({"product": d.get("product"), "item_id": "sealed/%s" % d.get("id", ""),
                                           "name": x["name"]}) if budget else "other"
         x["type_max"] = budget.price_rule(bcfg, x["ptype"])[0] if budget else None
-        x["over_max"] = bool(x["type_max"] is not None and x["msrp"] not in (None, "")
-                             and float(x["msrp"]) > x["type_max"] + 0.005)
+        try:
+            msrp = float(x["msrp"])
+        except (TypeError, ValueError):                   # "TBA" and the like: price unknown
+            msrp = None
+        x["over_max"] = bool(x["type_max"] is not None and msrp is not None and msrp > x["type_max"] + 0.005)
     out.sort(key=lambda d: (d["days"] is None or d["days"] < 0, d["release"]))
     return {"updated": doc.get("updated", ""), "drops": out}
 
@@ -379,6 +383,8 @@ def http_get(url):
     host = url.split("/")[2]
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
+            if not resp.geturl().startswith(PIC_HOST):    # redirected off the picture host: don't keep it
+                raise DashError("%s redirected off %s" % (url, PIC_HOST))
             return resp.read(PIC_MAX_BYTES + 1)
     except urllib.error.HTTPError as e:
         if e.code in (403, 429):
@@ -688,7 +694,7 @@ def settings_validate(changes):
 
 
 def _s_write(path, doc):
-    """Keep the old file as <path>.bak, then replace it in one step."""
+    """Keep the old file as <path>.bak (latest) and <path>.bak-YYYYmmdd-HHMMSS (newest BAK_KEEP), then replace it in one step."""
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".pokehub-", suffix=".tmp", dir=folder)
     try:
@@ -699,6 +705,14 @@ def _s_write(path, doc):
             os.fsync(fh.fileno())
         if os.path.isfile(path):
             shutil.copy2(path, path + ".bak")
+            stamp = path + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
+            dated, n = stamp, 1
+            while os.path.exists(dated):
+                n += 1
+                dated = "%s-%d" % (stamp, n)
+            shutil.copy2(path, dated)
+            for old in sorted(glob.glob(glob.escape(path) + ".bak-*"))[:-BAK_KEEP]:   # names sort by time
+                os.remove(old)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -716,7 +730,13 @@ def settings_save(data_dir, changes, base):
     if errors:
         raise SettingsInvalid(errors)
     if clean["config"]:
-        cdoc = _s_json(craw, {})
+        try:
+            cdoc = _s_json(craw, {})
+        except ValueError:
+            cdoc = None
+        if not isinstance(cdoc, dict):
+            raise SettingsInvalid({"config": {"_": "config.json is not a JSON object: fix or restore it from "
+                                                    "config.json.bak, then save again"}})
         for path, v in clean["config"].items():
             _s_set(cdoc, path, v)
         _s_write(cpath, cdoc)
@@ -818,9 +838,9 @@ class _Hub(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         hub = self.server.hub
-        hub["last"] = time.monotonic()
         if not self._host_ok():
             return self._send(403, {"error": "forbidden"})
+        hub["last"] = time.monotonic()
         if self.path.split("?", 1)[0] not in ("/", "/index.html"):
             return self._send(404, {"error": "not found"})
         try:
@@ -865,6 +885,8 @@ class _Hub(http.server.BaseHTTPRequestHandler):
                                                                     "reload to see them."})
             except SettingsInvalid as e:
                 return self._send(400, {"errors": e.errors})
+            except Exception as e:                        # answer, rather than drop the connection
+                return self._send(500, {"error": "could not save: %s" % e})
             try:
                 build(hub["dir"], hub["out"])
             except Exception:                             # saved; the file copy catches up on the next build

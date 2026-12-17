@@ -121,6 +121,7 @@ $527.97 down to $140.45. Say what it shows: still more than twice MSRP, and
 - It never edits or deletes past rows. A wrong row is fixed by hand in the CSV, with the user.
 - It never sells, lists or buys. Selling is `/card-resale`, and only after the user's yes.
 - It never works around a 403 or 429.
+- When TCGdex answers 5xx or does not answer at all, it retries once after a short wait (never on 403/429).
 
 ## Fine print
 
