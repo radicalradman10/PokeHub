@@ -356,3 +356,15 @@ class AuditFixes(unittest.TestCase):
     def test_a_refund_of_last_months_buy_makes_no_room(self):
         rows = [{"date": "2026-12-03", "type": "refund", "amount": 50.0}]
         self.assertEqual(budget.month_spend(rows, "2026-12-10"), 0)
+
+
+class StaleLock(unittest.TestCase):
+    def test_a_two_minute_old_lock_is_not_stale(self):
+        with tempfile.TemporaryDirectory() as d:
+            lock = os.path.join(d, ".lock")
+            open(lock, "w").close()
+            old = os.path.getmtime(lock) - 120
+            os.utime(lock, (old, old))
+            with self.assertRaises(budget.BudgetError):
+                with budget.data_lock(d, wait=0.2):
+                    pass

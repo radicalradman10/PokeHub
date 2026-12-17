@@ -128,36 +128,45 @@ def http_get(url, headers=None):
         raise FakeError("network error for %s: %s" % (url, e.reason))
 
 
-def cache_name(url):
-    path = url.split("/v2/en/", 1)[-1]
-    return "tcgdex-" + re.sub(r"[^A-Za-z0-9._-]+", "_", urllib.parse.unquote(path)) + ".json"
+def cache_key(url):
+    """api.tcgdex.net/v2/en/cards/sv08.5-161 -> en_cards_sv08.5-161.json (the same in every card tool)."""
+    p = urllib.parse.urlparse(url)
+    raw = p.path.replace("/v2/", "", 1)
+    if p.query:
+        raw += "_" + urllib.parse.unquote(p.query)
+    return re.sub(r"[^A-Za-z0-9.=-]+", "_", raw).strip("_") + ".json"
 
 
 def get_json(url, cache_dir, ttl, now=None):
-    """Cached GET. A fresh cache file is used as is; a stale one is used only
-    when the network fails (with a warning)."""
+    """Cached GET (cache/tcgdex/<key>.json). A fresh cache file is used as is; a stale one
+    only when the network fails (never on a block). An unreadable cache file is a miss."""
     now = time.time() if now is None else now
-    path = os.path.join(cache_dir, cache_name(url)) if cache_dir else None
-    if path and os.path.exists(path) and now - os.path.getmtime(path) < ttl:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh), None
+    path = os.path.join(cache_dir, "tcgdex", cache_key(url)) if cache_dir else None
+    old = None
+    if path and os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                old = json.load(fh)
+        except ValueError:
+            pass
+    if old is not None and now - os.path.getmtime(path) < ttl:
+        return old, None
     try:
         body = http_get(url)
-    except NotFound:
-        raise
     except FakeError as e:
-        if path and os.path.exists(path) and not isinstance(e, Blocked):
-            with open(path, encoding="utf-8") as fh:
-                return json.load(fh), "using an old cached copy (%s)" % e
-        raise
+        if old is None or isinstance(e, (Blocked, NotFound)):
+            raise
+        return old, "using an old cached copy (%s)" % e
     try:
         doc = json.loads(body.decode("utf-8"))
     except ValueError:
         raise FakeError("TCGdex sent something that is not JSON for %s" % url)
     if path:
-        os.makedirs(cache_dir, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(doc, fh)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".%d.tmp" % os.getpid()
+        with open(tmp, "wb") as fh:
+            fh.write(body)
+        os.replace(tmp, path)
     return doc, None
 
 
@@ -447,7 +456,8 @@ def _f(x):
 
 
 def _negated(text, start):
-    before = re.findall(r"[\w']+", text[max(0, start - 30):start].lower())
+    clause = re.split(r"[.!?;]", text[max(0, start - 30):start])[-1]
+    before = re.findall(r"[\w']+", clause.lower())
     return any(w in NEGATORS for w in before[-3:])
 
 
@@ -472,7 +482,7 @@ def _all(rx, text):
 
 
 def country(s):
-    s = norm_name(s).replace(".", " ")
+    s = norm_name(str(s).split(",")[-1]).replace(".", " ")
     return "US" if s in US else s.upper()
 
 
@@ -508,7 +518,7 @@ def score_listing(listing, number_result=None, home=HOME, today=None):
             flag(code, w, "says \"%s\": %s" % (hit, why))
         elif neg:
             notes.append("mentions \"%s\" after a 'not' or 'no': read that sentence yourself" % neg)
-    sealed = bool(L.get("sealed"))
+    sealed = L.get("sealed") is True
     for code, w, rx, why, negatable in SEALED:
         hit, neg = _search(rx, low, negatable)
         if hit:
@@ -669,6 +679,9 @@ def load_config(data_dir):
 
 def run_listing(listing, data_dir="cards", offline=False, today=None, now=None):
     """Listing + optional number check + market lookup, then the score."""
+    if not isinstance(listing, dict):
+        raise FakeError("the listing must be a JSON object ({\"title\": ...}), not %s"
+                        % type(listing).__name__)
     L = dict(listing)
     cfg = load_config(data_dir)
     home = ((cfg.get("fake") or {}).get("home_country")) or HOME

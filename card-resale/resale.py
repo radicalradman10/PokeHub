@@ -61,6 +61,7 @@ import math
 import os
 import re
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FEES_PATH = os.path.join(HERE, "fees.json")
@@ -148,7 +149,18 @@ def write_json(path, doc):
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
-    os.replace(tmp, path)
+    for i in range(5):  # Windows: PermissionError while another process has the target open
+        try:
+            os.replace(tmp, path)
+            break
+        except PermissionError:
+            if i == 4:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.2)
 
 
 def read_csv(path):
@@ -168,7 +180,18 @@ def write_csv(path, rows, fields):
         w.writeheader()
         for r in rows:
             w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in fields})
-    os.replace(tmp, path)
+    for i in range(5):  # Windows: PermissionError while another process has the target open
+        try:
+            os.replace(tmp, path)
+            break
+        except PermissionError:
+            if i == 4:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.2)
 
 
 def load_module(path, name):

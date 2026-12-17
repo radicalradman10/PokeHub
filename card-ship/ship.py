@@ -36,15 +36,19 @@ and 201400697 (full URLs in rules.json).
 """
 
 import argparse
+import contextlib
 import csv
 import datetime
+import importlib.util
 import json
 import math
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES_PATH = os.path.join(HERE, "rules.json")
+BUDGET_PATH = os.path.join(HERE, "..", "card-budget", "budget.py")
 SHIP_FIELDS = ["sold_on", "item_id", "name", "order_ref", "value", "method", "signature", "insured",
                "tracking", "shipped_on", "status"]
 LEDGER_FIELDS = ["date", "type", "item_id", "name", "qty", "unit_price", "amount", "store", "note"]
@@ -114,13 +118,35 @@ def write_csv(path, rows, fields):
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = path + ".%d.tmp" % os.getpid()
     with open(tmp, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         for r in rows:
             w.writerow({k: r.get(k, "") for k in fields})
-    os.replace(tmp, path)
+    for i in range(5):  # Windows: PermissionError while another process has the target open
+        try:
+            os.replace(tmp, path)
+            break
+        except PermissionError:
+            if i == 4:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.2)
+
+
+def load_budget(path=BUDGET_PATH):
+    """card-budget's budget.py (for data_lock), or None when it is not next to this skill."""
+    path = os.path.abspath(path)
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location("card_budget", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def append_csv(path, row, fields):
@@ -161,12 +187,12 @@ def _label_weight(oz):
     return "%d lb" % lb if not rest else "%d lb %d oz" % (lb, rest)
 
 
-def choose(value, kind="card", product="", graded=False, cards=1, marketplace="ebay", rules=None):
+def choose(value, kind="card", product="", graded=False, cards=1, marketplace="ebay", rules=None, item_price=None):
     """Pure function: method, checklist and weight for one sale.
 
     value is the order total the buyer paid (the signature rules use it); for the
     eBay standard envelope the item price must be $20 or less, so pass the item
-    price when it differs."""
+    price as item_price when it differs."""
     rules = rules or load_rules()
     value = float(value)
     kind = (kind or "card").lower()
@@ -209,7 +235,7 @@ def choose(value, kind="card", product="", graded=False, cards=1, marketplace="e
                        "only with signature confirmation" % money(sig_from))
         if kind == "card" and not graded:
             reasons = []
-            if value > float(env.get("max_item_price", 20)) + 1e-9:
+            if (value if item_price is None else float(item_price)) > float(env.get("max_item_price", 20)) + 1e-9:
                 reasons.append("over the %s item price limit" % money(env.get("max_item_price", 20)))
             if cards > int(env.get("max_toploader_cards", 2)):
                 reasons.append("more than %d cards in toploaders" % int(env.get("max_toploader_cards", 2)))
@@ -370,11 +396,19 @@ def due_list(rows, today, handling_days):
     for r in rows:
         if r.get("status") == "shipped":
             continue
-        sold = parse_date(r.get("sold_on"), "sold_on")
+        try:
+            sold = parse_date(r.get("sold_on"), "sold_on")
+        except ShipError:
+            out.append({"item_id": r.get("item_id"), "name": r.get("name", ""), "order_ref": r.get("order_ref", ""),
+                        "sold_on": r.get("sold_on"), "ship_by": "", "state": "bad date", "late_days": 0,
+                        "method": r.get("method", ""), "signature": r.get("signature", ""),
+                        "tracking": r.get("tracking", "")})
+            continue
         by = add_business_days(sold, handling_days)
-        if today > by:
-            state, late = "OVERDUE", business_days_between(by, today)
-        elif today == by:
+        late = business_days_between(by, today)
+        if late > 0:
+            state = "OVERDUE"
+        elif today >= by:  # on the day, or a weekend just after it
             state, late = "DUE TODAY", 0
         else:
             state, late = "due", 0
@@ -382,7 +416,7 @@ def due_list(rows, today, handling_days):
                     "sold_on": r.get("sold_on"), "ship_by": by.isoformat(), "state": state, "late_days": late,
                     "method": r.get("method", ""), "signature": r.get("signature", ""),
                     "tracking": r.get("tracking", "")})
-    order = {"OVERDUE": 0, "DUE TODAY": 1, "due": 2}
+    order = {"OVERDUE": 0, "bad date": 1, "DUE TODAY": 2, "due": 3}
     out.sort(key=lambda x: (order[x["state"]], x["ship_by"], x["item_id"]))
     return out
 
@@ -422,6 +456,7 @@ def main(argv=None):
     p = sub.add_parser("log", help="add a sale to cards/shipments.csv")
     p.add_argument("item_id")
     p.add_argument("--value", type=float, required=True, help="order total the buyer paid, USD")
+    p.add_argument("--item-price", type=float, help="item price alone, for the eBay envelope $20 limit (default: --value)")
     p.add_argument("--order-ref", required=True)
     p.add_argument("--tracking", default="")
     p.add_argument("--name", default="")
@@ -463,11 +498,13 @@ def main(argv=None):
             if kind == "sealed" and not product:
                 slug = a.item_id.split("/")[-1]
                 product = next((p for p in PRODUCTS if slug.endswith("-" + p) or slug == p), "other")
-            choice = choose(a.value, kind, product, graded, 1, a.marketplace or cfg["marketplace"], rules)
+            choice = choose(a.value, kind, product, graded, 1, a.marketplace or cfg["marketplace"], rules, a.item_price)
             sold_on = parse_date(a.sold_on, "--sold-on").isoformat() if a.sold_on else today.isoformat()
-            rows, row = log_sale(read_csv(path), a.item_id, a.value, a.order_ref, choice,
-                                 a.name or col.get("name", ""), a.tracking, sold_on, a.insured)
-            write_csv(path, rows, SHIP_FIELDS)
+            budget = load_budget()
+            with (budget.data_lock(a.dir) if budget else contextlib.nullcontext()):
+                rows, row = log_sale(read_csv(path), a.item_id, a.value, a.order_ref, choice,
+                                     a.name or col.get("name", ""), a.tracking, sold_on, a.insured)
+                write_csv(path, rows, SHIP_FIELDS)
             by = add_business_days(parse_date(sold_on), cfg["handling_days"])
             if a.json:
                 print(json.dumps(dict(row, ship_by=by.isoformat()), indent=2))
@@ -483,16 +520,19 @@ def main(argv=None):
                          (" --graded" if graded else ""), a.item_id))
             return 0
         if a.cmd == "shipped":
-            rows = read_csv(path)
-            rows, row = mark_shipped(rows, a.item_id, a.tracking, a.order_ref, today.isoformat())
-            write_csv(path, rows, SHIP_FIELDS)
-            if a.postage is not None:
-                append_csv(os.path.join(a.dir, "ledger.csv"),
-                           {"date": today.isoformat(), "type": "ship", "item_id": a.item_id,
-                            "name": row.get("name", ""), "qty": "1", "unit_price": "%.2f" % a.postage,
-                            "amount": "%.2f" % a.postage, "store": "postage",
-                            "note": "order %s, tracking %s" % (row.get("order_ref", ""), row.get("tracking", ""))},
-                           LEDGER_FIELDS)
+            budget = load_budget()
+            # one run at a time on the data folder: read -> write (shipments.csv, ledger.csv)
+            with (budget.data_lock(a.dir) if budget else contextlib.nullcontext()):
+                rows = read_csv(path)
+                rows, row = mark_shipped(rows, a.item_id, a.tracking, a.order_ref, today.isoformat())
+                write_csv(path, rows, SHIP_FIELDS)
+                if a.postage is not None:
+                    append_csv(os.path.join(a.dir, "ledger.csv"),
+                               {"date": today.isoformat(), "type": "ship", "item_id": a.item_id,
+                                "name": row.get("name", ""), "qty": "1", "unit_price": "%.2f" % a.postage,
+                                "amount": "%.2f" % a.postage, "store": "postage",
+                                "note": "order %s, tracking %s" % (row.get("order_ref", ""), row.get("tracking", ""))},
+                               LEDGER_FIELDS)
             if a.json:
                 print(json.dumps(row, indent=2))
             else:
@@ -520,7 +560,7 @@ def main(argv=None):
                                                                 money(r["value"] or 0), r["status"],
                                                                 r.get("tracking", "")))
             return 0
-    except ShipError as e:
+    except (ShipError, ValueError) as e:  # ValueError: card-budget's BudgetError (busy lock)
         print("ship.py: %s" % e, file=sys.stderr)
         return 1
     return 1

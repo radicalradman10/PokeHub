@@ -331,3 +331,22 @@ class AuditFixes(Base):
         code, out, _ = self.confirm("yes")
         self.assertEqual(code, 0, out)
         self.assertIn("January 2027", out)
+
+
+class ReplaceRetry(unittest.TestCase):
+    def test_os_replace_is_retried_on_permission_error_with_a_pid_temp_name(self):
+        import unittest.mock
+        real, srcs = os.replace, []
+
+        def flaky(src, dst):
+            srcs.append(src)
+            if len(srcs) < 3:
+                raise PermissionError("in use")
+            return real(src, dst)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(snipe.os, "replace", flaky), \
+                unittest.mock.patch.object(snipe.time, "sleep", lambda s: None):
+            path = os.path.join(d, "f")
+            snipe.write_json(path, {})
+            self.assertTrue(os.path.exists(path))
+            self.assertEqual(len(srcs), 3)
+            self.assertTrue(srcs[0].endswith(".%d.tmp" % os.getpid()))

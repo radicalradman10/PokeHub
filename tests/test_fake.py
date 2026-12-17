@@ -124,7 +124,7 @@ class Network(Base):
         self.assertEqual(res["card"]["rarity"], "Special illustration rare")
         self.assertEqual(res["card"]["market"]["price"], 1077.81)
         self.assertEqual(len(self.net.calls), 2)
-        self.assertTrue(os.path.exists(os.path.join(self.dir, "cache", "tcgdex-sets_sv08.5.json")))
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "cache", "tcgdex", "en_sets_sv08.5.json")))
         fake.check_number("161/131", "sv08.5", "Umbreon ex", self.dir)
         self.assertEqual(len(self.net.calls), 2)
 
@@ -268,6 +268,34 @@ class Cli(Base):
         code, _, err = self.run_cli(["--dir", self.dir, "listing"])
         self.assertEqual(code, 1)
         self.assertIn("--title", err)
+
+
+class AuditFixes2(Base):
+    def test_broken_cache_file_is_a_miss_and_is_rewritten(self):
+        path = os.path.join(self.dir, "cache", "tcgdex", "en_sets_sv08.5.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as fh:
+            fh.write("{half")
+        doc, _ = fake.get_json("https://api.tcgdex.net/v2/en/sets/sv08.5", os.path.join(self.dir, "cache"), 999)
+        self.assertEqual(doc["id"], SET["id"])
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["id"], SET["id"])
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["en_sets_sv08.5.json"])
+
+    def test_negation_stays_in_its_sentence(self):
+        self.assertIn("proxy", self.codes(fake.score_listing({"title": "No returns. Proxy card"})))
+        self.assertNotIn("proxy", self.codes(fake.score_listing({"title": "not a proxy"})))
+
+    def test_full_us_address_is_home(self):
+        self.assertEqual(fake.country("Los Angeles, California, United States"), "US")
+
+    def test_sealed_must_be_true_not_a_string(self):
+        res = fake.score_listing({"title": "ETB no shrink", "sealed": "false"})
+        self.assertNotIn("no shrink", self.codes(res))
+
+    def test_listing_that_is_not_an_object(self):
+        with self.assertRaises(fake.FakeError):
+            fake.run_listing([1, 2], self.dir, offline=True)
 
 
 if __name__ == "__main__":

@@ -105,7 +105,7 @@ class BudgetError(ValueError):
 # ---------------------------------------------------------------- config and ledger
 
 @contextlib.contextmanager
-def data_lock(data_dir, wait=10.0, stale=60.0):
+def data_lock(data_dir, wait=10.0, stale=600.0):
     """Exclusive lock on the data folder, held across a command's read -> check -> write."""
     os.makedirs(data_dir or ".", exist_ok=True)
     path = os.path.join(data_dir or ".", ".lock")

@@ -705,12 +705,8 @@ def _s_write(path, doc):
             os.fsync(fh.fileno())
         if os.path.isfile(path):
             shutil.copy2(path, path + ".bak")
-            stamp = path + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
-            dated, n = stamp, 1
-            while os.path.exists(dated):
-                n += 1
-                dated = "%s-%d" % (stamp, n)
-            shutil.copy2(path, dated)
+            now = datetime.datetime.now()   # microseconds keep same-second saves in order by name
+            shutil.copy2(path, path + ".bak-" + now.strftime("%Y%m%d-%H%M%S-%f"))
             for old in sorted(glob.glob(glob.escape(path) + ".bak-*"))[:-BAK_KEEP]:   # names sort by time
                 os.remove(old)
         os.replace(tmp, path)

@@ -303,5 +303,17 @@ class AuditFixes(unittest.TestCase):
         self.assertEqual([round(m["change_pct"], 1) for m in found], [1.0])
 
 
+class AuditFixes2(Base):
+    def test_broken_cache_file_is_a_miss(self):
+        url = prices.card_url("sv08.5-161")
+        cache = os.path.join(self.dir, "cache")
+        path = os.path.join(cache, "tcgdex", prices.cache_key(url))
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as fh:
+            fh.write("{half")
+        self.assertEqual(prices.fetch_json(url, cache)["id"], "sv08.5-161")
+        self.assertEqual(os.listdir(os.path.dirname(path)), [prices.cache_key(url)])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -218,5 +218,11 @@ class Cli(unittest.TestCase):
         self.assertIn("--p10", err)
 
 
+class AuditFixes2(unittest.TestCase):
+    def test_a_grade_with_no_chance_does_not_set_the_fee_level(self):
+        res = grade.worth(100, {"10": 20000, "9": 300}, {"10": 0, "9": 0.5}, grader="PSA", standards=STD)
+        self.assertEqual(res["outcomes"][0]["level"], "Value")
+
+
 if __name__ == "__main__":
     unittest.main()

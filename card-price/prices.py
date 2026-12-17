@@ -139,8 +139,11 @@ def fetch_json(url, cache_dir=None, ttl=PRICE_TTL, refresh=False):
     path = os.path.join(cache_dir, "tcgdex", cache_key(url)) if cache_dir else None
     have = path and os.path.isfile(path)
     if have and not refresh and time.time() - os.path.getmtime(path) < ttl:
-        with open(path, "rb") as fh:
-            return json.loads(fh.read().decode("utf-8"))
+        try:
+            with open(path, "rb") as fh:
+                return json.loads(fh.read().decode("utf-8"))
+        except ValueError:
+            pass  # a broken cache file is a miss
     gap = time.time() - _last_call[0]
     if gap < PAUSE:
         time.sleep(PAUSE - gap)
@@ -160,8 +163,10 @@ def fetch_json(url, cache_dir=None, ttl=PRICE_TTL, refresh=False):
         raise PriceError("TCGdex sent something that is not JSON for %s" % url)
     if path:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as fh:
+        tmp = path + ".%d.tmp" % os.getpid()
+        with open(tmp, "wb") as fh:
             fh.write(body)
+        os.replace(tmp, path)
     return data
 
 

@@ -249,3 +249,37 @@ class AuditFixes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplaceRetry(unittest.TestCase):
+    def test_os_replace_is_retried_on_permission_error_with_a_pid_temp_name(self):
+        import unittest.mock
+        real, srcs = os.replace, []
+
+        def flaky(src, dst):
+            srcs.append(src)
+            if len(srcs) < 3:
+                raise PermissionError("in use")
+            return real(src, dst)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(binder.os, "replace", flaky), \
+                unittest.mock.patch.object(binder.time, "sleep", lambda s: None):
+            path = os.path.join(d, "f")
+            binder.write_csv(path, [{"a": "1"}], ["a"])
+            self.assertTrue(os.path.exists(path))
+            self.assertEqual(len(srcs), 3)
+            self.assertTrue(srcs[0].endswith(".%d.tmp" % os.getpid()))
+
+
+class AddLock(unittest.TestCase):
+    def test_add_holds_the_data_lock_while_it_writes(self):
+        import unittest.mock
+        real, seen = binder.write_csv, []
+
+        def spy(path, rows, fields):
+            seen.append(os.path.exists(os.path.join(os.path.dirname(path), ".lock")))
+            return real(path, rows, fields)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(binder, "write_csv", spy):
+            with redirect_stdout(io.StringIO()):
+                code = binder.main(["--dir", d, "add", "sealed/x", "--cost", "5", "--name", "X", "--offline"])
+            self.assertEqual((code, seen), (0, [True]))
+            self.assertFalse(os.path.exists(os.path.join(d, ".lock")))

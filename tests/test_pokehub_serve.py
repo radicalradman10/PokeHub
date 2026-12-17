@@ -91,7 +91,10 @@ class Serve(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/ping", b"", origin="http://127.0.0.1:%d" % self.port)[0], 204)
 
     def test_big_body_is_413(self):
-        self.assertEqual(self.req("POST", "/api/settings", b"x" * 70000)[0], 413)
+        try:
+            self.assertEqual(self.req("POST", "/api/settings", b"x" * 70000)[0], 413)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass   # Windows may cut the upload once the helper refuses it unread: still refused
 
     def test_good_save_writes_and_rebuilds(self):
         status, body = self.req("POST", "/api/settings",

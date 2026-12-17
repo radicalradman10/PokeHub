@@ -190,3 +190,54 @@ class AuditFixes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplaceRetry(unittest.TestCase):
+    def test_os_replace_is_retried_on_permission_error_with_a_pid_temp_name(self):
+        import unittest.mock
+        real, srcs = os.replace, []
+
+        def flaky(src, dst):
+            srcs.append(src)
+            if len(srcs) < 3:
+                raise PermissionError("in use")
+            return real(src, dst)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(ship.os, "replace", flaky), \
+                unittest.mock.patch.object(ship.time, "sleep", lambda s: None):
+            path = os.path.join(d, "f")
+            ship.write_csv(path, [{"a": "1"}], ["a"])
+            self.assertTrue(os.path.exists(path))
+            self.assertEqual(len(srcs), 3)
+            self.assertTrue(srcs[0].endswith(".%d.tmp" % os.getpid()))
+
+
+class AuditFixes(unittest.TestCase):
+    def test_shipped_holds_the_data_lock_while_it_writes(self):
+        import unittest.mock
+        real, seen = ship.write_csv, []
+
+        def spy(path, rows, fields):
+            seen.append(os.path.exists(os.path.join(os.path.dirname(path), ".lock")))
+            return real(path, rows, fields)
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(os.path.join(FX, "shipments.csv"), d)
+            with unittest.mock.patch.object(ship, "write_csv", spy):
+                code, out, err = run(["--dir", d, "shipped", "sealed/delta-reign-etb", "--tracking", "T1",
+                                      "--postage", "5"])
+            self.assertEqual((code, seen), (0, [True, True]), err)
+            self.assertFalse(os.path.exists(os.path.join(d, ".lock")))
+
+    def test_item_price_decides_the_envelope_not_the_order_total(self):
+        self.assertFalse(choose(24.0)["envelope"])
+        self.assertTrue(choose(24.0, item_price=18.0)["envelope"])
+
+    def test_a_bad_sold_on_is_listed_not_fatal(self):
+        rows = [{"sold_on": "", "item_id": "a", "status": "to_ship"},
+                {"sold_on": "2026-12-01", "item_id": "b", "status": "to_ship"}]
+        items = ship.due_list(rows, D(2026, 12, 2), 2)
+        self.assertEqual(sorted((i["item_id"], i["state"]) for i in items), [("a", "bad date"), ("b", "due")])
+
+    def test_the_weekend_after_a_friday_ship_by_is_not_overdue(self):
+        rows = [{"sold_on": "2026-12-02", "item_id": "a", "status": "to_ship"}]  # Wed + 2 = Fri 12-04
+        self.assertEqual(ship.due_list(rows, D(2026, 12, 5), 2)[0]["state"], "DUE TODAY")
+        self.assertEqual(ship.due_list(rows, D(2026, 12, 7), 2)[0]["state"], "OVERDUE")

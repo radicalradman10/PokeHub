@@ -350,7 +350,8 @@ def worth(raw, prices, chances, rest=None, fee=None, ship=0.0, sell_fee_pct=0.0,
                 raise GradeError("the expected graded value %s is over the top level's maximum: "
                                  "%s" % (money(declared), t.get("above_top", "pass --fee")))
         for o in outcomes:
-            need = pick_level(levels, o["price"])
+            # a grade that cannot happen does not set the level
+            need = pick_level(levels, o["price"]) if o["chance"] > 0 else base
             if need is None:
                 raise GradeError("a %s worth %s is over the top level's maximum: %s"
                                  % (o["label"], money(o["price"]), t.get("above_top", "pass --fee")))

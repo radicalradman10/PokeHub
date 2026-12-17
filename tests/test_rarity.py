@@ -213,5 +213,28 @@ class Example(unittest.TestCase):
         self.assertIsNone(doc["rates"]["Double rare"]["one_in"])
 
 
+class AuditFixes2(Base):
+    def test_broken_cache_file_is_a_miss(self):
+        url = chase.set_url("sv08.5")
+        path = os.path.join(self.cache, "tcgdex", chase.cache_key(url))
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as fh:
+            fh.write("{half")
+        self.assertEqual(chase.fetch_json(url, self.cache)["id"], "sv08.5")
+        self.assertEqual(os.listdir(os.path.dirname(path)), [chase.cache_key(url)])
+
+    def test_bad_rates_are_refused(self):
+        for rate in ({"per_pack": 0}, {"per_pack": 1.5}, {"one_in": 0.5}):
+            with self.assertRaises(chase.ChaseError):
+                chase.chance_per_pack(rate)
+        self.assertEqual(chase.chance_per_pack({"per_pack": 1}), 1.0)
+
+    def test_missing_rates_file_is_a_clear_error(self):
+        code, _, err = run("ev", "sv08.5", "--dir", self.dir, "--rates", os.path.join(self.tmp, "nope.json"))
+        self.assertNotEqual(code, 0)
+        self.assertIn("no rates file", err)
+        self.assertNotIn("Traceback", err)
+
+
 if __name__ == "__main__":
     unittest.main()

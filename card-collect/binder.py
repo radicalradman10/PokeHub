@@ -35,8 +35,10 @@ fees and postage come off (card-resale: resale.py fees).
 """
 
 import argparse
+import contextlib
 import csv
 import datetime
+import importlib.util
 import json
 import os
 import re
@@ -166,13 +168,37 @@ def write_csv(path, rows, fields):
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = path + ".%d.tmp" % os.getpid()
     with open(tmp, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         for r in rows:
             w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in fields})
-    os.replace(tmp, path)
+    for i in range(5):  # Windows: PermissionError while another process has the target open
+        try:
+            os.replace(tmp, path)
+            break
+        except PermissionError:
+            if i == 4:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.2)
+
+
+BUDGET_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "card-budget", "budget.py")
+
+def load_budget(path=BUDGET_PATH):
+    """card-budget's budget.py (for data_lock), or None when it is not next to this skill."""
+    path = os.path.abspath(path)
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location("card_budget", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 # ---------- add ----------
@@ -443,9 +469,12 @@ def main(argv=None):
                           % (len(f["variants"]), ", ".join(f["variants"])), file=sys.stderr)
             row = new_row(a.item_id, a.qty, a.cost, today, name, a.kind or "", set_name, variant, a.grade,
                           a.bought_on, a.store, a.status, a.note)
-            rows = read_csv(path)
-            rows.append(row)
-            write_csv(path, rows, FIELDS)
+            budget = load_budget()
+            # one run at a time on the data folder: read -> write
+            with (budget.data_lock(a.dir) if budget else contextlib.nullcontext()):
+                rows = read_csv(path)
+                rows.append(row)
+                write_csv(path, rows, FIELDS)
             if a.json:
                 print(json.dumps(row, indent=2, ensure_ascii=False))
             else:
@@ -515,7 +544,7 @@ def main(argv=None):
             write_csv(a.out, out, fields)
             print("Wrote %d row%s to %s (sold rows left out)." % (len(out), "" if len(out) == 1 else "s", a.out))
             return 0
-    except CollectError as e:
+    except (CollectError, ValueError) as e:  # ValueError: card-budget's BudgetError (busy lock)
         print("binder.py: %s" % e, file=sys.stderr)
         return 1
     return 1

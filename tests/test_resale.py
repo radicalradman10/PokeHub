@@ -423,3 +423,22 @@ class AuditFixes(unittest.TestCase):
             with open(p, "w", encoding="utf-8-sig", newline="") as fh:
                 fh.write("item_id,qty\r\nx,1\r\n")
             self.assertEqual(resale.read_csv(p)[0]["item_id"], "x")
+
+
+class ReplaceRetry(unittest.TestCase):
+    def test_os_replace_is_retried_on_permission_error_with_a_pid_temp_name(self):
+        import unittest.mock
+        real, srcs = os.replace, []
+
+        def flaky(src, dst):
+            srcs.append(src)
+            if len(srcs) < 3:
+                raise PermissionError("in use")
+            return real(src, dst)
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(resale.os, "replace", flaky), \
+                unittest.mock.patch.object(resale.time, "sleep", lambda s: None):
+            path = os.path.join(d, "f")
+            resale.write_csv(path, [{"a": "1"}], ["a"])
+            self.assertTrue(os.path.exists(path))
+            self.assertEqual(len(srcs), 3)
+            self.assertTrue(srcs[0].endswith(".%d.tmp" % os.getpid()))

@@ -130,6 +130,7 @@ class Save(Base):
         dated = [n for n in os.listdir(self.d) if n.startswith("config.json.bak-")]
         self.assertEqual(len(dated), 10)
         self.assertEqual(self.read("config.json.bak")["budget"]["reserve"], 30)
+        self.assertEqual(self.read(max(dated))["budget"]["reserve"], 30)   # newest kept, even past -9 in one second
 
     def test_save_refuses_a_config_that_is_not_an_object(self):
         with open(os.path.join(self.d, "config.json"), "w") as fh:

@@ -128,8 +128,11 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
     path = os.path.join(cache_dir, "tcgdex", cache_key(url)) if cache_dir else None
     have = path and os.path.isfile(path)
     if have and not refresh and time.time() - os.path.getmtime(path) < ttl:
-        with open(path, "rb") as fh:
-            return json.loads(fh.read().decode("utf-8"))
+        try:
+            with open(path, "rb") as fh:
+                return json.loads(fh.read().decode("utf-8"))
+        except ValueError:
+            pass  # a broken cache file is a miss
     gap = time.time() - _last_call[0]
     if gap < PAUSE:
         time.sleep(PAUSE - gap)
@@ -143,9 +146,13 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
         if exc.code == 404:
             raise ChaseError("TCGdex has nothing at %s (404). Check the id." % url)
         if have:
-            sys.stderr.write("TCGdex did not answer (%s); using the cached copy.\n" % exc)
-            with open(path, "rb") as fh:
-                return json.loads(fh.read().decode("utf-8"))
+            try:
+                with open(path, "rb") as fh:
+                    data = json.loads(fh.read().decode("utf-8"))
+                sys.stderr.write("TCGdex did not answer (%s); using the cached copy.\n" % exc)
+                return data
+            except ValueError:
+                pass
         raise ChaseError("TCGdex did not answer (%s). Try again later." % exc)
     try:
         data = json.loads(body.decode("utf-8"))
@@ -153,8 +160,10 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
         raise ChaseError("TCGdex sent something that is not JSON for %s" % url)
     if path:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as fh:
+        tmp = path + ".%d.tmp" % os.getpid()
+        with open(tmp, "wb") as fh:
             fh.write(body)
+        os.replace(tmp, path)
     return data
 
 
@@ -232,8 +241,13 @@ def chance_per_pack(rate):
     if isinstance(rate, (int, float)):
         return float(rate) if rate < 1 else 1.0 / float(rate)
     if rate.get("per_pack") is not None:
-        return float(rate["per_pack"])
+        p = float(rate["per_pack"])
+        if not 0 < p <= 1:
+            raise ChaseError("per_pack must be above 0 and at most 1, not %s" % rate["per_pack"])
+        return p
     if rate.get("one_in"):
+        if float(rate["one_in"]) < 1:
+            raise ChaseError("one_in must be 1 or more, not %s" % rate["one_in"])
         return 1.0 / float(rate["one_in"])
     return None
 
@@ -428,6 +442,8 @@ def run(args):
         return 0
 
     # ev
+    if not os.path.isfile(args.rates):
+        raise ChaseError("no rates file at %s (see rates.example.json)" % args.rates)
     with open(args.rates, encoding="utf-8") as fh:
         try:
             rates_doc = json.load(fh)
