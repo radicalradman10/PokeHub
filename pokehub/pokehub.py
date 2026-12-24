@@ -135,13 +135,17 @@ def binder_section(binder, data_dir, today, pics):
         hist, cur = [], None
         if dates:           # carry in the price from before the window
             cur = binder.latest_price([p for p in mine if p["date"] < dates[0]], iid, grade, variant)
+        early = []          # days before its first price count at that price: adding a card is not a gain
         for d in dates:     # the price this row had each day: the same rule as binder.py value
             if d in mine_dates:
                 cur = binder.latest_price([p for p in mine if p["date"] <= d], iid, grade, variant)
                 if cur and cur[1] == d:
                     hist.append([d.isoformat(), round(cur[0], 2)])
+            early.append(d)
             if cur:
-                history_total[d] += cur[0] * qty
+                for e in early:
+                    history_total[e] += cur[0] * qty
+                early = []
         lp = binder.latest_price(mine, iid, grade, variant)
         if not lp:
             unpriced.append(base)
@@ -229,6 +233,7 @@ def resale_section(resale, data_dir, today, cfg, pics, floor):
     s = resale.settings(cfg)
     collection = resale.read_csv(os.path.join(data_dir, "collection.csv"))
     prices = resale.read_prices(os.path.join(data_dir, "prices.csv"))
+    fees = resale.load_fees()
     items = []
     for res in resale.check_holdings(collection, prices, s, today):
         item = dict((k, res.get(k)) for k in ("item_id", "name", "qty", "action", "last", "last_date", "high",
@@ -236,6 +241,9 @@ def resale_section(resale, data_dir, today, cfg, pics, floor):
                                               "min_points", "over_max_hold", "held_days", "source", "grade",
                                               "reasons", "warnings", "cost"))
         item["img"] = pics.get(res["item_id"], "")
+        # one copy at the latest price, after that marketplace's fees, before postage: what `resale.py fees` prints
+        item["net"] = (resale.fee_calc(res["last"], s["marketplace"], table=fees)["net"]
+                       if res.get("last") and s["marketplace"] in resale.MARKETS else None)
         items.append(item)
     keep = ("min_gain_pct", "trail_pct", "min_points", "max_hold_days", "marketplace", "worth_it_score", "horizon_days")
     return {"settings": dict((k, s[k]) for k in keep), "report_floor": floor, "items": items}

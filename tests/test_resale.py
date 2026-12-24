@@ -114,7 +114,7 @@ class PeakRule(unittest.TestCase):
         res = resale.peak_check(umbreon_points(), 0.0, S, D(2026, 12, 7), D(2026, 4, 18))
         self.assertEqual(res["action"], "SELL")
         self.assertIsNone(res["gain_pct"])
-        self.assertIn("n/a", " ".join(res["reasons"]))
+        self.assertIn("no floor", " ".join(res["reasons"]))
         self.assertEqual(resale.pct(None), "n/a")
 
     def test_it_needs_min_points(self):

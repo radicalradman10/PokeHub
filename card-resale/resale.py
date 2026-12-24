@@ -346,10 +346,11 @@ def peak_check(points, cost, s, today, bought_on=None):
         return out
     if _sell_now(pts, cost, s):
         out["action"] = "SELL"
-        out["reasons"].append("down %.1f%% from its high of %s (%s), past your %s%% trail, and still %s over your "
-                              "%s cost (your floor is %s, +%s%%)"
-                              % (fall, money(high), high_date.isoformat(), _n(trail), pct(out["gain_pct"]),
-                                 money(cost), money(floor), _n(s["min_gain_pct"])))
+        over = ("still %s over your %s cost (your floor is %s, +%s%%)"
+                % (pct(out["gain_pct"]), money(cost), money(floor), _n(s["min_gain_pct"]))
+                if cost else "it cost you nothing (a pack pull), so there is no floor")
+        out["reasons"].append("down %.1f%% from its high of %s (%s), past your %s%% trail, and %s"
+                              % (fall, money(high), high_date.isoformat(), _n(trail), over))
         out["reasons"].append("the high is only known afterwards: the rule sells on the way down, it never "
                               "catches the top")
         return out

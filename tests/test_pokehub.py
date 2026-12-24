@@ -105,6 +105,18 @@ class Build(Fixture):
         self.assertEqual(vh[-1], ["2026-12-02", 1675.9])
         self.assertEqual(data["binder"]["by_set"][0]["set"], "Prismatic Evolutions")
 
+    def test_adding_a_card_later_is_not_a_gain(self):
+        vh = dash.build(self.d, today=TODAY)[1]["binder"]["value_history"]
+        with open(os.path.join(self.d, "collection.csv"), "a", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerow(["sv08.5-018", "Slowpoke", "card", "Prismatic Evolutions", "holofoil", "2", "",
+                                     "", "", "", "held", "", "", "pulled from a pack"])
+        with open(os.path.join(self.d, "prices.csv"), "a", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerow(["2026-12-02", "sv08.5-018", "Slowpoke", "card", "holofoil", "tcgplayer-market", "7.47", ""])
+        after = dash.build(self.d, today=TODAY)[1]["binder"]["value_history"]
+        # its first price counts on the days before it too, so every day goes up by the same 2 x $7.47
+        self.assertGreater(len(vh), 1)
+        self.assertEqual([[d, round(v - 14.94, 2)] for d, v in after], vh)
+
     def test_sell_signals_come_from_the_resale_rule(self):
         _, data = dash.build(self.d, today=TODAY)
         act = dict((i["item_id"], i["action"]) for i in data["resale"]["items"])
@@ -113,6 +125,22 @@ class Build(Fixture):
         umb = [i for i in data["resale"]["items"] if i["item_id"] == "sv08.5-161"][0]
         self.assertEqual((umb["last"], umb["high"]), (1077.81, 1214.5))
         self.assertEqual(data["resale"]["report_floor"], 50.0)
+
+    def test_signals_carry_what_one_copy_nets_after_fees(self):
+        """The number `resale.py fees` prints, for the marketplace under Settings, "Fees for"."""
+        path = os.path.join(self.d, "config.json")
+        for market, umbreon, etb in (("ebay", 934.60, 66.85), ("tcgplayer", 975.56, 66.95),
+                                     ("mercari", None, None)):      # fees not known: no number, and the page still builds
+            with self.subTest(market):
+                with open(path, encoding="utf-8") as fh:
+                    cfg = json.load(fh)
+                cfg.setdefault("resale", {})["marketplace"] = market
+                self.write("config.json", cfg)
+                _, data = dash.build(self.d, today=TODAY)
+                items = dict((i["item_id"], i) for i in data["resale"]["items"])
+                self.assertEqual(items["sv08.5-161"].get("net", "missing"), umbreon)
+                box = [i for i in data["resale"]["items"] if i["qty"] == 2][0]
+                self.assertEqual((box["last"], box.get("net", "missing")), (77.52, etb))     # one of the two
 
     def test_the_sell_floor_comes_from_config(self):
         self.config(sell_signal_floor=500)
@@ -312,6 +340,8 @@ class Cli(Fixture):
         # CSS that iOS 15 Safari does not have
         for newer in ("color-mix(", ":has(", "@container", "inset:"):
             self.assertNotIn(newer, page)
+        # a section with its tab link's own id makes the browser scroll to it: tabs opened part way down
+        self.assertIn('id: "tab-" + id', page)
 
 
 WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x00" * 8

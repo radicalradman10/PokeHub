@@ -4,7 +4,7 @@ description: >-
   PokeHub. One page for the whole pack, and an app that opens it: your binder
   value over time, your most valuable cards with pictures, the week's biggest
   price moves, stock pages, upcoming drops with their scores, sell signals and
-  your budget, with a "Needs you" list on top, and a Settings tab for every
+  your budget, with a "Needs you" list up front, and a Settings tab for every
   rule, including a price rule per product type. Builds a single offline HTML
   file from cards/ with the other skills' own code, and installs a PokeHub app
   (Start menu, Applications or app launcher) that rebuilds it each time it
@@ -22,7 +22,7 @@ at. It reads `cards/` with the pack's own code (card-collect values the binder,
 card-resale runs the sell rule, card-budget sums the month), so the numbers on
 the page are the numbers the skills report. Nothing is bought, listed or sold
 from it. The one thing it writes is your rules: the Settings tab saves them to
-`cards/config.json` and `cards/watch.json` when you press Save.
+`cards/config.json` when you press Save.
 
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
@@ -72,32 +72,42 @@ One tab at a time: Overview, Collection, Stock, Drops, Sell signals, Budget,
 Settings and How it works. The address ends in the tab's name (`#collection`), so a
 bookmark opens that tab; printing prints every tab.
 
-- **Needs you** (top of Overview): what to act on, each with a link to it:
+- **Overview**: four numbers first, each a link to its tab: binder value, with
+  its change since about a week ago and the gain on what you bought; budget left
+  this month; store pages within your price rules (an open page that shows no
+  price counts as unknown); sell signals, with the cards' names ("—" with the day
+  they can start while there are too few daily prices). Then Needs you. From the
+  second day of prices: the binder's value over time (what you hold today, at each
+  day's prices) and the biggest moves since about a week ago (items at $5 or
+  more). Value by set, and your 12 most valuable items with their TCGdex pictures
+  and the same week's change; an item with no picture shows two blank cards.
+- **Needs you** (on Overview, under the numbers): what to act on, each row a link:
   a store page open within your price rule for its type, worth-buying drops in the
-  release window, sell signals, items past `max_hold_days`, stale prices.
-  With none of those it says "Nothing needs you right now." Under it, what is
-  only worth knowing: pages open above your price rule, unpriced items.
-- **Overview**: binder value, with the gain on what you bought and the value
-  of pack pulls on its own line; budget left this month; store pages within
-  your price rules; sell signals ("—" with the day they can start while there are
-  too few daily prices). From the second day of prices: the binder's value
-  over time (what you hold today, at each day's prices) and the biggest moves
-  since about a week ago (items at $5 or more). Value by set, and your 12
-  most valuable items with their TCGdex pictures.
+  release window, sell signals, items past `max_hold_days` (one row per card),
+  stale prices (Collectr prices need a new export from you).
+  With none of those it says "Nothing needs you right now." After those, what is
+  only worth knowing: pages open over your rule, with the closest one, and
+  unpriced items.
 - **Collection**: 50 rows, then "Show all"; search, filters (cards, graded,
   sealed, bought, pack pulls, stale, unpriced, sold), sorting and a price
   sparkline.
-- **Stock, Drops, Sell signals, Budget**: the same tables the skills print.
+- **Stock**: one block per product with your price rule for its type, the best
+  offer first. A page over the rule says by how much ("Pre-order · $2.99 over"),
+  and one card-stock can't read says why in plain words; its own note is in the
+  tooltip. A page has no max of its own: the same rule decides at every store.
+- **Drops, Sell signals, Budget**: the same numbers the skills print.
   The rule behind each one is behind its "i" button, so the tables stay short.
-  A drop whose MSRP is over its type's price rule says "Over your max" and is
-  never worth buying. Store pages are judged by the same rule, at every store:
-  a page has no max of its own.
+  A drop whose MSRP is over its type's price rule says "Over your rule" and is
+  never worth buying. A sell signal's full reason is in its tooltip. A sell or
+  review row, there and in Needs you, also says what one copy nets: the latest
+  price less the fees of the marketplace under Settings, "Fees for", before
+  postage (the number `resale.py fees` prints).
 - **Settings**: every rule in `cards/config.json`, in groups: the price rules
   (booster box, ETB, bundle, Ultra-Premium Collection, Super-Premium
   Collection, poster collection, tech sticker collection, tin, mini tin,
   blister and everything else, each a max per item before tax), the budget, the sell rule, drops and store checks, release
   day, shipping and grading. Values are
-  checked as you type, with the reason under the field. Save writes only what
+  checked as you type, with the reason above the field. Save writes only what
   changed and keeps the old file as `.bak` (plus a dated `.bak-YYYYmmdd-HHMMSS-micro`, newest 10 kept); if the file changed since the page
   loaded (a run, another window) it says so and saves nothing. Opened as a file
   instead of from the app, the tab shows the same values and changes nothing.
@@ -107,8 +117,8 @@ from TCGdex when it is opened, and works offline without them. Light and dark
 follow your system.
 
 It fits the screen it is on, from a 320-point iPhone to a 6K display: one
-column on phones, two on tablets, four tiles and six pictures on a desktop,
-wider on big screens. On narrow screens a table's smaller columns fold into a
+column on phones (the four numbers two by two), four tiles and six pictures on
+a desktop, wider on big screens. A tap shows what a mouse shows on hover. On narrow screens a table's smaller columns fold into a
 second line under the name, so nothing scrolls sideways. Touch screens get
 44-point tap targets, and the page keeps clear of the iPhone's notch and home
 bar. The layout was checked at iPhone, iPad and Mac screen sizes in a
@@ -123,6 +133,8 @@ Chromium browser, not yet in Safari on a real device.
   the value but not in the gain on the binder tile, so a $300 pull does not
   read as $300 of profit. `binder.py value` counts a pull's whole price as
   gain, so its gain is higher; the value is the same.
+- **Adding a card is not a gain.** The value over time counts a card at its first
+  price on the days before it had one, so a new row moves no day more than another.
 - **Same sell rule.** Sell signals come from card-resale's `check_holdings`,
   the trailing rule `resale.py weekly` reports. When a fall of `trail_pct`
   from today's high would land under your floor, the page says the price it
@@ -131,8 +143,8 @@ Chromium browser, not yet in Safari on a real device.
 - **Worth buying** means card-scout's `worth_it` and a release between today and
   `scout.horizon_days`, the same window `resale.py weekly` uses.
 - **Only Settings writes.** It never fetches, never runs another skill's
-  command that writes, and changes no card file except `config.json` and
-  `watch.json`, from Settings, when you press Save.
+  command that writes, and changes no card file except `config.json`, from
+  Settings, when you press Save.
 - **Price rules stop a buy.** A product over its type's max is not worth
   buying: card-budget's check fails it, so the Monday run never proposes it
   and /card-snipe never lines it up. The rules are card-budget's
