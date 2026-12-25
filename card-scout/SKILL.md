@@ -39,7 +39,7 @@ Every command takes `--dir` (default `cards`), `--today YYYY-MM-DD` and `--json`
 | `cards/drops.json` | the drops and their scores (start from `drops.example.json` in this folder) |
 | `cards/state/seen-sets.json` | the sets already seen, so only new ones are flagged |
 | `cards/config.json` | `scout.worth_it_score` (default 75) and `scout.horizon_days` (default 90) |
-| `cards/cache/tcgdex/` | TCGdex responses, kept 7 days |
+| `cards/cache/tcgdex/` | TCGdex responses: the list of sets kept 12 hours, the rest 7 days |
 
 ## Step 1: what is out
 
@@ -157,7 +157,8 @@ status and score again.
 ## On a schedule
 
 Weekly (Claude Code's scheduled tasks, or `/loop`): `sets`, then the research in
-step 2 for anything new, `add` or `add --replace` for what changed, `score`, and a
+step 2 for anything new, `add` or `add --replace` for what changed (what you don't
+give again stays: price, note, signals, set, confirmed; `--rumour` takes confirmed back), `score`, and a
 short summary: new sets, new drops, anything worth it with its source link. Hand
 worth-it drops to `/card-stock` to watch the stores.
 

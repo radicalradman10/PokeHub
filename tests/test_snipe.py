@@ -50,8 +50,8 @@ class Base(unittest.TestCase):
     def order(self, oid=ID):
         return next(o for o in self.orders() if o["id"] == oid)
 
-    def confirm(self, text, total="32.38", oid=ID, now=DROP_NOW):
-        return self.run_cli(["confirm", oid, "--total", total, "--yes", text, "--now", now])
+    def confirm(self, text, total="32.38", oid=ID, now=DROP_NOW, extra=()):
+        return self.run_cli(["confirm", oid, "--total", total, "--yes", text, "--now", now] + list(extra))
 
 
 class Plan(Base):
@@ -251,15 +251,17 @@ class Confirm(Base):
 
     def test_a_checkout_total_over_the_budget_is_refused(self):
         self.run_cli(PLAN)
-        code, out, _ = self.confirm("yes, $320.00", total="320")
+        code, out, _ = self.confirm("yes, $320.00", total="320", extra=["--price", "148.15"])
         self.assertEqual(code, 1)
         self.assertIn("budget check BLOCKs", out)
         self.assertEqual(self.order()["status"], "ready")
 
     def test_a_higher_total_needs_a_yes_that_names_it(self):
         self.run_cli(PLAN)
-        self.assertEqual(self.confirm("yes", total="38.37")[0], 1)
-        self.assertEqual(self.confirm("yes, $38.37", total="38.37")[0], 0)
+        price = ["--price", "14.99"]                                     # the same price, plus shipping
+        code, out, _ = self.confirm("yes", total="38.37", extra=price)
+        self.assertEqual((code, "a yes that names it" in out), (1, True))
+        self.assertEqual(self.confirm("yes, $38.37", total="38.37", extra=price)[0], 0)
         self.assertEqual(self.order()["total"], 38.37)
 
 
@@ -350,3 +352,60 @@ class ReplaceRetry(unittest.TestCase):
             self.assertTrue(os.path.exists(path))
             self.assertEqual(len(srcs), 3)
             self.assertTrue(srcs[0].endswith(".%d.tmp" % os.getpid()))
+
+
+class AuditFixes3(Base):
+    def test_a_yes_may_only_hold_the_words_of_a_yes_and_of_this_order(self):
+        order = Yes.ORDER
+        for r in ("yes, buy 2 Pokemon Day collections at Pokémon Center", "Yes, go ahead and place the order", "yes ok thanks",
+                  "yes i want them for $32.38 total"):
+            self.assertTrue(snipe.parse_yes(r, order, 32.38)[0], r)
+        for r in ("yes once it drops under my limit", "yes buy one", "yes from Walmart", "yes don\u2019t", "yes tomorrow",
+                  "yes to both", "yes when shipping is free", "yes\uff1f", "yes to each of them", "yes to these"):
+            self.assertFalse(snipe.parse_yes(r, order, 32.38)[0], r)
+        # a word of doubt stays one, even when the product is called that
+        self.assertFalse(snipe.parse_yes("yes hold", dict(order, name="Hold Tight Box"), 32.38)[0])
+
+    def test_a_higher_price_at_checkout_meets_the_price_rule(self):
+        with open(os.path.join(self.d, "config.json"), encoding="utf-8") as fh:
+            c = json.load(fh)
+        c["budget"]["max_price_by_type"] = {"etb": 60}
+        snipe.write_json(os.path.join(self.d, "config.json"), c)
+        self.run_cli(["plan", "--name", "Pokemon Center ETB: Flowing Fists", "--store", "A", "--url", "https://a.example/",
+                      "--qty", "1", "--price", "59.99", "--at", AT, "--now", TODAY_NOW])
+        code, _, err = self.confirm("yes, $75.59", total="75.59")
+        self.assertEqual((code, "--price" in err), (1, True))
+        code, out, _ = self.confirm("yes, $75.59", total="75.59", extra=["--price", "69.99"])
+        self.assertEqual((code, "$69.99 each is over your ETB max of $60.00" in out), (1, True))
+        self.assertEqual((self.order()["status"], self.order()["price_each"]), ("ready", 59.99))
+        self.assertEqual(self.confirm("yes, $70.79", total="70.79", extra=["--price", "59.99"])[0], 0)
+
+    def test_an_open_preorder_counts_in_the_month_it_is_paid(self):
+        self.run_cli(plan_args(extra=["--preorder"]))                      # $32.38, paid in December
+        code, out, _ = self.run_cli(["plan", "--name", "Box", "--store", "A", "--url", "https://a.example/", "--price", "199",
+                                     "--at", "now", "--now", TODAY_NOW])
+        self.assertIn("$52.70 left of $300.00 in December 2026", out)      # 300 - 214.92 - 32.38
+        code, out, _ = self.run_cli(["plan", "--name", "Tin", "--store", "A", "--url", "https://a.example/", "--price", "10",
+                                     "--at", "now", "--now", "2027-01-05T12:00:00-05:00"])
+        self.assertIn("$41.90 left of $300.00 in January 2027", out)       # both still open, so they would be paid now
+
+    def test_a_preorder_can_become_a_buy_on_release_day(self):
+        self.run_cli(plan_args(extra=["--preorder"]))
+        again = ["plan", "--from-order", ID, "--now", TODAY_NOW]
+        self.run_cli(again)                                                # still a pre-order
+        self.assertEqual((self.order()["preorder"], self.order()["budget_day"]), (True, "2026-12-02"))
+        self.run_cli(again + ["--no-preorder"])
+        self.assertEqual((self.order()["preorder"], self.order()["budget_day"]), (False, "2027-01-29"))
+
+
+class HandEdited(Base):
+    def test_bought_adds_its_row_on_its_own_line(self):
+        path = os.path.join(self.d, "collection.csv")
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write("qty,item_id,box\r\n1,sv08.5-161,A3")                         # no line end, as Notepad can leave it
+        self.run_cli(PLAN)
+        self.confirm("yes")
+        self.assertEqual(self.run_cli(["bought", ID, "--total", "32.38", "--now", DROP_NOW])[0], 0)
+        with open(path, encoding="utf-8", newline="") as fh:
+            rows = [tuple(r.values()) for r in csv.DictReader(fh)]
+        self.assertEqual(rows, [("1", "sv08.5-161", "A3"), ("2", "sealed/pokemon-day-2027-collection", "")])

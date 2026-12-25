@@ -84,6 +84,21 @@ def read_json(path, default):
         return json.load(fh)
 
 
+def replace_file(tmp, path):
+    """os.replace, tried for a second: on Windows it fails while another program has the file open."""
+    for i in range(5):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if i == 4:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.2)
+
+
 def default_out(data_dir):
     return os.path.join(os.path.dirname(os.path.abspath(data_dir)), "pokehub.html")
 
@@ -130,17 +145,19 @@ def binder_section(binder, data_dir, today, pics):
             sold.append(base)
             continue
         grade, variant = r.get("grade", ""), r.get("variant", "")
-        mine = by_item.get(iid, [])
-        mine_dates = set(p["date"] for p in mine)
-        hist, cur = [], None
+        mine, by_day = binder.printing_rows(by_item.get(iid, []), grade, variant)[0], {}
+        for p in mine:
+            by_day.setdefault(p["date"], []).append(p)
+        hist, cur, same_since = [], None, ""
         if dates:           # carry in the price from before the window
             cur = binder.latest_price([p for p in mine if p["date"] < dates[0]], iid, grade, variant)
         early = []          # days before its first price count at that price: adding a card is not a gain
         for d in dates:     # the price this row had each day: the same rule as binder.py value
-            if d in mine_dates:
-                cur = binder.latest_price([p for p in mine if p["date"] <= d], iid, grade, variant)
-                if cur and cur[1] == d:
-                    hist.append([d.isoformat(), round(cur[0], 2)])
+            if d in by_day:
+                was, cur = cur, binder.latest_price(by_day[d], iid, grade, variant)
+                if was and was[2] != cur[2]:          # another source from here on: its first price is not a move
+                    same_since = d.isoformat()
+                hist.append([d.isoformat(), round(cur[0], 2)])
             early.append(d)
             if cur:
                 for e in early:
@@ -155,7 +172,8 @@ def binder_section(binder, data_dir, today, pics):
         base.update({"price": price, "price_date": day.isoformat(), "source": src,
                      "value": round(price * qty, 2), "gain": round((price - cost) * qty, 2),
                      "gain_pct": round((price - cost) / cost * 100, 2) if cost else None,
-                     "raw_for_graded": raw, "stale_days": age if age > binder.STALE_DAYS else 0, "hist": hist})
+                     "raw_for_graded": raw, "stale_days": age if age > binder.STALE_DAYS else 0, "hist": hist,
+                     "same_since": same_since})
         rows.append(base)
 
     cost_p = round(sum(x["cost"] for x in rows), 2)
@@ -216,7 +234,7 @@ def movers_section(rows, today):
         if key in seen or len(x["hist"]) < 2:
             continue
         seen.add(key)
-        base = [p for p in x["hist"] if p[0] <= since]
+        base = [p for p in x["hist"] if x["same_since"] <= p[0] <= since]
         last = x["hist"][-1]
         if not base or base[-1][0] == last[0] or not base[-1][1] or last[1] < MOVER_MIN_PRICE:
             continue
@@ -238,7 +256,7 @@ def resale_section(resale, data_dir, today, cfg, pics, floor):
     for res in resale.check_holdings(collection, prices, s, today):
         item = dict((k, res.get(k)) for k in ("item_id", "name", "qty", "action", "last", "last_date", "high",
                                               "high_date", "trigger", "min_high", "floor", "gain_pct", "fall_pct", "points",
-                                              "min_points", "over_max_hold", "held_days", "source", "grade",
+                                              "min_points", "over_max_hold", "held_days", "source", "variant", "grade",
                                               "reasons", "warnings", "cost"))
         item["img"] = pics.get(res["item_id"], "")
         # one copy at the latest price, after that marketplace's fees, before postage: what `resale.py fees` prints
@@ -247,6 +265,14 @@ def resale_section(resale, data_dir, today, cfg, pics, floor):
         items.append(item)
     keep = ("min_gain_pct", "trail_pct", "min_points", "max_hold_days", "marketplace", "worth_it_score", "horizon_days")
     return {"settings": dict((k, s[k]) for k in keep), "report_floor": floor, "items": items}
+
+
+def _barred(budget, bcfg, drop_id, name, preorder=False):
+    """Why your rules never buy this, whatever its price: "blocked", "not allowed" (pre-orders are off) or ""."""
+    b = bcfg["budget"] if budget else {}
+    if budget and budget._blocked_hit({"item_id": "sealed/%s" % drop_id, "name": name}, b.get("blocked")):
+        return "blocked"
+    return "not allowed" if preorder and not b.get("allow_preorders", True) else ""
 
 
 def stock_section(data_dir, budget=None, bcfg=None):
@@ -269,6 +295,8 @@ def stock_section(data_dir, budget=None, bcfg=None):
         d = drops.get(it["drop_id"]) or {}
         it["ptype"] = budget.product_type({"product": d.get("product"), "name": it["name"]}) if budget else "other"
         it["type_max"] = budget.price_rule(bcfg, it["ptype"])[0] if budget else None
+        it["barred"] = _barred(budget, bcfg, it["drop_id"], "%s %s" % (it["name"], d.get("name", "")),
+                               it["status"] == "preorder")
     return {"checked": stock.get("checked", ""), "items": items}
 
 
@@ -288,12 +316,13 @@ def drops_section(data_dir, today, budget=None, bcfg=None):
         x["ptype"] = budget.product_type({"product": d.get("product"), "item_id": "sealed/%s" % d.get("id", ""),
                                           "name": x["name"]}) if budget else "other"
         x["type_max"] = budget.price_rule(bcfg, x["ptype"])[0] if budget else None
+        x["barred"] = _barred(budget, bcfg, d.get("id", ""), x["name"])
         try:
             msrp = float(x["msrp"])
         except (TypeError, ValueError):                   # "TBA" and the like: price unknown
             msrp = None
         x["over_max"] = bool(x["type_max"] is not None and msrp is not None and msrp > x["type_max"] + 0.005)
-    out.sort(key=lambda d: (d["days"] is None or d["days"] < 0, d["release"]))
+    out.sort(key=lambda d: (d["days"] is None or d["days"] < 0, str(d["release"] or "")))
     return {"updated": doc.get("updated", ""), "drops": out}
 
 
@@ -331,6 +360,21 @@ def collect(data_dir, today, now=None):
     bcfg = budget.load_config(data_dir)
     ledger = budget.read_ledger(os.path.join(data_dir, "ledger.csv"))
     bud = budget.summary(bcfg, ledger, today)
+    # a sale with no buy in the ledger: the collection knows what that card cost
+    bought, cost = set(budget._key(r) for r in ledger if r.get("type") == "buy"), {}
+    left = {}                                        # copies the ledger sold; one sold before it was kept has no sale there
+    for r in ledger:
+        if r.get("type") == "sell":
+            left[budget._key(r)] = left.get(budget._key(r), 0.0) + float(r.get("qty") or 1)
+    for x in sorted(b["sold"], key=lambda x: str(x["sold_on"]), reverse=True):
+        k = budget._key(x)
+        n = min(x["qty"], left.get(k, 0.0))
+        left[k] = left.get(k, 0.0) - n
+        cost[k] = cost.get(k, 0.0) + x["cost_each"] * n
+    loose = dict((budget._key(r), str(r.get("name") or r.get("item_id"))) for r in ledger
+                 if r.get("type") == "sell" and budget._key(r) not in bought)
+    bud["profit_on_sold"] = round(bud["profit_on_sold"] - sum(cost.get(k, 0.0) for k in loose), 2)
+    bud["no_cost"] = sorted(name for k, name in loose.items() if k not in cost)     # counts as $0; the page says so
     bud["rules"] = dict((k, bcfg["budget"].get(k)) for k in ("monthly_limit", "per_item_max", "max_qty_per_product",
                                                              "reserve", "sales_tax_pct", "allow_preorders", "blocked"))
     bud["rules"]["max_price_by_type"] = dict((t, budget.price_rule(bcfg, t)[0]) for t in budget.PRICE_TYPES)
@@ -349,7 +393,7 @@ def render(data, edit=None, phone=False):
     with open(os.path.join(HERE, "template.html"), encoding="utf-8") as fh:
         page = fh.read()
     blob = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
-    blob = blob.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    blob = blob.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     marker = "/*__DATA__*/null"
     if page.count(marker) != 1:
         raise DashError("template.html must hold the data marker exactly once")
@@ -369,7 +413,7 @@ def build(data_dir, out=None, today=None):
     tmp = "%s.%d.tmp" % (out, os.getpid())        # the app and a scheduled run may build at the same time
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(page)
-    os.replace(tmp, out)
+    replace_file(tmp, out)
     return out, data
 
 
@@ -414,7 +458,7 @@ def _write_bytes(path, body):
     tmp = "%s.%d.tmp" % (path, os.getpid())
     with open(tmp, "wb") as fh:
         fh.write(body)
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 def phone_picks(data, limit):
@@ -717,7 +761,7 @@ def _s_write(path, doc):
             shutil.copy2(path, path + ".bak-" + now.strftime("%Y%m%d-%H%M%S-%f"))
             for old in sorted(glob.glob(glob.escape(path) + ".bak-*"))[:-BAK_KEEP]:   # names sort by time
                 os.remove(old)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -1147,8 +1191,8 @@ def main(argv=None):
             path = uninstall(plan)
             print("Removed %s" % path if path else "Nothing to remove: %s is not there." % plan["path"])
         return 0
-    except DashError as e:
-        sys.stderr.write("pokehub: %s\n" % e)
+    except Exception as e:                   # a file or a value one of the tools can't read: the last page stays
+        sys.stderr.write("pokehub: %s%s\n" % ("" if isinstance(e, DashError) else type(e).__name__ + ": ", e))
         return 1
 
 

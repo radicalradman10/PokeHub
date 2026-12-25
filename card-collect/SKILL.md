@@ -42,6 +42,11 @@ Every command takes `--dir` (default `cards`), `--json` and `--today YYYY-MM-DD`
 | `cards/prices.csv` | read only: the latest USD price per item (card-price writes it) |
 | `cards/cache/collect-*.json` | TCGdex card and set responses, kept 7 days |
 
+The user can edit `collection.csv` in Excel: the dates Excel writes
+(`12/24/2026`) are read, and columns they add stay (give each one a title).
+The column names must stay the first line; without them a command stops and
+changes nothing. Close the file before a command that changes it.
+
 ## The rules
 
 - **Ids.** A TCGdex card id for singles (`sv08.5-161`), `sealed/<slug>` for

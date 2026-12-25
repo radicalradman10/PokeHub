@@ -6,13 +6,13 @@
     python3 prices.py add sealed/delta-reign-etb 77.52 --name "Delta Reign Elite Trainer Box" \\
         --kind sealed --source tcgplayer-market
     python3 prices.py show sv08.5-161               # history, a text sparkline, the quick trend
-    python3 prices.py chart sv08.5-161 --svg umbreon.svg
+    python3 prices.py chart sv08.5-161 --svg umbreon.svg [--variant reverse-holofoil]
     python3 prices.py movers --days 7               # biggest % changes over a week
 
 Common flags: --dir DIR (the data folder, default cards), --today YYYY-MM-DD
 (pretend it is this day), --json (machine output).
 
-cards/prices.csv, one row per item per day per source:
+cards/prices.csv, one row per printing per day per source:
     date,item_id,name,kind,variant,source,price_usd,price_eur
   kind      card (a TCGdex card id like sv08.5-161) or sealed (sealed/<slug>)
   variant   the TCGplayer variant priced: holofoil, normal, reverse-holofoil, ...
@@ -23,17 +23,20 @@ cards/prices.csv, one row per item per day per source:
 update: fetches https://api.tcgdex.net/v2/en/cards/{id} for each card, takes the
 TCGplayer market price of the holofoil variant if there is one, else normal,
 else reverse holofoil, else any variant with a market price (a variant in
-collection.csv or watchlist.txt wins), and the Cardmarket trend in EUR for the
-same print (trend-holo for a reverse holo). It skips a card that already has
-today's TCGdex row, so running it twice a day adds nothing. TCGdex refreshes
-prices about once a day; the tool reuses a fetched card for up to 6 hours.
+collection.csv or watchlist.txt wins, and each one you hold gets its own row),
+and the Cardmarket trend in EUR for the same print (trend-holo for a reverse
+holo). It skips a printing that already has today's TCGdex row, so running it
+twice a day adds nothing. TCGdex refreshes prices about once a day; the tool
+reuses a fetched card for up to 6 hours. A card that fails is listed and
+skipped; three in a row, or a 403 or 429, end the run.
 
 watchlist.txt: one TCGdex card id per line, an optional variant after it, # for
 comments. Sealed items (sealed/...) are skipped by update: no free API prices
 sealed product, so add those with `add` from sold listings you read.
 
-show / chart / movers use the USD prices. Several rows for one item on one
-day (three sold listings, say) are averaged into one point. With less than 7
+show / chart / movers use the USD prices, one printing at a time. Several rows
+for it on one day (three sold listings, say) are averaged into one point. show
+and chart take the printing with the most prices, or --variant. With less than 7
 days of history, show also prints Cardmarket's own 1-, 7- and 30-day averages
 from TCGdex as a quick trend.
 
@@ -45,6 +48,7 @@ timeout). On 403 or 429 the tool stops: no retries, no other user agents.
 """
 
 import argparse
+import contextlib
 import csv
 import datetime
 import json
@@ -81,6 +85,10 @@ class PriceError(Exception):
 
 class NotFound(PriceError):
     pass
+
+
+class Blocked(PriceError):
+    """TCGdex answered 403 or 429: the run ends here."""
 
 
 class HttpError(Exception):
@@ -142,8 +150,8 @@ def fetch_json(url, cache_dir=None, ttl=PRICE_TTL, refresh=False):
         try:
             with open(path, "rb") as fh:
                 return json.loads(fh.read().decode("utf-8"))
-        except ValueError:
-            pass  # a broken cache file is a miss
+        except (ValueError, OSError):
+            pass  # a cache file that is broken or can't be opened is a miss
     gap = time.time() - _last_call[0]
     if gap < PAUSE:
         time.sleep(PAUSE - gap)
@@ -152,8 +160,8 @@ def fetch_json(url, cache_dir=None, ttl=PRICE_TTL, refresh=False):
         body = _get_once_more(url)
     except HttpError as exc:
         if exc.code in (403, 429):
-            raise PriceError("TCGdex answered %s for %s. Stopping here (no retries around a "
-                             "block). Wait a while and run it again." % (exc.code, url))
+            raise Blocked("TCGdex answered %s for %s. Stopping here (no retries around a "
+                          "block). Wait a while and run it again." % (exc.code, url))
         if exc.code == 404:
             raise NotFound("TCGdex has no card at %s (404). Check the id." % url)
         raise PriceError("TCGdex did not answer (%s). Try again later." % exc)
@@ -162,11 +170,15 @@ def fetch_json(url, cache_dir=None, ttl=PRICE_TTL, refresh=False):
     except ValueError:
         raise PriceError("TCGdex sent something that is not JSON for %s" % url)
     if path:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".%d.tmp" % os.getpid()
-        with open(tmp, "wb") as fh:
-            fh.write(body)
-        os.replace(tmp, path)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "wb") as fh:
+                fh.write(body)
+            os.replace(tmp, path)
+        except OSError:        # a file OneDrive holds: this run has its answer, the next one asks again
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
     return data
 
 
@@ -248,7 +260,19 @@ def read_rows(path):
     if not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8-sig", newline="") as fh:
-        return [dict((k, (v or "").strip()) for k, v in r.items() if k) for r in csv.DictReader(fh)]
+        rows = [dict((k, (v or "").strip()) for k, v in r.items() if k) for r in csv.DictReader(fh)]
+    if rows and "item_id" not in rows[0]:
+        raise PriceError("%s: the first line must hold the column names (item_id, ...); undo your last edit" % path)
+    out = []
+    for r in rows:
+        if "/" in r.get("date", ""):           # Excel saves a CSV's dates as 12/24/2026
+            try:
+                r["date"] = datetime.datetime.strptime(r["date"], "%m/%d/%Y").date().isoformat()
+            except ValueError:                  # one odd date must not stop the daily run
+                sys.stderr.write("%s: left out a row, a date must look like YYYY-MM-DD: %r\n" % (path, r["date"]))
+                continue
+        out.append(r)
+    return out
 
 
 def append_rows(path, rows):
@@ -273,18 +297,18 @@ def append_rows(path, rows):
 
 
 def tracked_ids(data_dir):
-    """[(item_id, preferred_variant)] from collection.csv (cards not sold) and watchlist.txt."""
-    out, seen = [], set()
+    """[(item_id, printing)]: each printing in collection.csv (cards not sold), then watchlist.txt."""
+    out = []
     for r in read_rows(os.path.join(data_dir, "collection.csv")):
         iid = r.get("item_id", "")
         if not iid or iid.startswith("sealed/") or r.get("kind", "card") not in ("", "card"):
             continue
         if r.get("status") == "sold":
             continue
-        if iid not in seen:
-            seen.add(iid)
-            v = r.get("variant", "")
-            out.append((iid, v if v in VARIANT_ORDER else None))
+        held = (iid, r.get("variant", "").lower() or None)
+        if held not in out:
+            out.append(held)
+    seen = set(iid for iid, _ in out)
     wl = os.path.join(data_dir, "watchlist.txt")
     if os.path.isfile(wl):
         with open(wl, encoding="utf-8") as fh:
@@ -326,6 +350,16 @@ def series(rows, item_id, source=None, days=None, today=None):
     return pts
 
 
+def one_printing(rows, item_id, variant=None):
+    """The rows of one printing: `variant`, else the raw one with the most prices plus rows that name none.
+    Two printings averaged into one day would show a move that never happened."""
+    rows = [r for r in rows if r.get("item_id") == item_id]
+    if variant is not None:
+        return [r for r in rows if r.get("variant", "").lower() == variant.strip().lower()]
+    raw = [r["variant"].lower() for r in rows if r.get("variant") and not GRADED_RX.match(r["variant"])]
+    return [r for r in rows if r.get("variant", "").lower() in ("", max(raw, key=raw.count, default=""))] or rows
+
+
 def sparkline(values):
     if not values:
         return ""
@@ -349,30 +383,35 @@ def stats(pts):
 
 
 def movers(rows, days, today, top=10, min_price=0.0):
-    """Biggest % changes: latest price on or before today vs the last price on or
+    """Biggest % changes, each printing on its own: latest price on or before today vs the last price on or
     before today - days. Items without a price that old are left out. Pure."""
     target = (today - datetime.timedelta(days=days)).isoformat()
-    names, out, short = {}, [], []
-    raw = [r for r in rows if not GRADED_RX.match((r.get("variant") or "").strip())]
+    names, by_item, out, short = {}, {}, [], []
     for r in rows:
         names.setdefault(r.get("item_id"), r.get("name") or "")
-    for iid in sorted(k for k in names if k):
-        have = set(r.get("source") for r in raw if r.get("item_id") == iid)
-        src = min(have, key=lambda s: (SOURCE_PREF.index(s) if s in SOURCE_PREF else len(SOURCE_PREF), s or "")) \
-            if have else None
-        pts = series(raw, iid, source=src, today=today) if src else []
-        if not pts:
-            continue
-        before = [p for p in pts if p[0] <= target]
-        if not before:
-            short.append(iid)
-            continue
-        base, last = before[-1], pts[-1]
-        if last[0] == base[0] or not base[1] or last[1] < min_price:
-            continue
-        pct = 100.0 * (last[1] - base[1]) / base[1]
-        out.append({"item_id": iid, "name": names[iid], "from_date": base[0], "from": base[1],
-                    "to_date": last[0], "to": last[1], "change_pct": pct})
+        if r.get("source") and not GRADED_RX.match((r.get("variant") or "").strip()):
+            by_item.setdefault(r.get("item_id"), []).append(r)
+    for iid in sorted(k for k in by_item if k):
+        src = min((r["source"] for r in by_item[iid]),
+                  key=lambda s: (SOURCE_PREF.index(s) if s in SOURCE_PREF else len(SOURCE_PREF), s))
+        by_variant = {}
+        for r in by_item[iid]:
+            by_variant.setdefault((r.get("variant") or "").lower(), []).append(r)
+        for variant, mine in sorted(by_variant.items()):
+            pts = series(mine, iid, source=src, today=today)
+            if not pts:
+                continue
+            before = [p for p in pts if p[0] <= target]
+            if not before:
+                if iid not in short:
+                    short.append(iid)
+                continue
+            base, last = before[-1], pts[-1]
+            if last[0] == base[0] or not base[1] or last[1] < min_price:
+                continue
+            pct = 100.0 * (last[1] - base[1]) / base[1]
+            out.append({"item_id": iid, "name": names[iid], "variant": variant, "from_date": base[0], "from": base[1],
+                        "to_date": last[0], "to": last[1], "change_pct": pct})
     out.sort(key=lambda m: -abs(m["change_pct"]))
     return out[:top] if top else out, short
 
@@ -473,32 +512,45 @@ def svg_chart(pts, title="", width=720, height=360):
 # ---------------------------------------------------------------- commands
 
 def do_update(data_dir, ids, today, refresh=False):
-    """Fetch and append today's rows. Returns {"added", "skipped", "failed"}."""
+    """Fetch and append today's rows. Returns {"added", "skipped", "failed"}. A card that fails is noted and
+    skipped; a refusal (Blocked) or three failures in a row end the run."""
     path = os.path.join(data_dir, "prices.csv")
-    rows = read_rows(path)
-    done = set((r["item_id"]) for r in rows
+    done = set((r["item_id"], r.get("variant", "").lower()) for r in read_rows(path)
                if r.get("date") == today.isoformat() and r.get("source") in TCGDEX_SOURCES)
     cache_dir = os.path.join(data_dir, "cache")
-    added, skipped, failed = [], [], []
+    added, skipped, failed, in_a_row, cards, bad = [], [], [], 0, {}, set()    # each card is asked for once a run
     try:
         for iid, prefer in ids:
             if iid.startswith("sealed/"):
                 skipped.append((iid, "sealed: add its price with `add`"))
                 continue
-            if iid in done:
+            if (iid, prefer) in done or (not prefer and any(i == iid for i, _ in done)):
                 skipped.append((iid, "already has today's row"))
                 continue
-            try:
-                card = fetch_json(card_url(iid), cache_dir, UPDATE_TTL, refresh)
-            except NotFound as exc:
-                failed.append((iid, str(exc)))
+            if iid in bad:
                 continue
-            row = row_for_card(card, today, prefer)
+            try:
+                if iid not in cards:
+                    cards[iid] = fetch_json(card_url(iid), cache_dir, UPDATE_TTL, refresh)
+                row = row_for_card(cards[iid], today, prefer)
+            except Blocked:
+                raise
+            except (PriceError, ValueError, AttributeError, TypeError) as exc:
+                bad.add(iid)
+                failed.append((iid, str(exc) if isinstance(exc, PriceError)
+                               else "TCGdex sent something this tool can't read (%s)" % exc))
+                in_a_row = 0 if isinstance(exc, NotFound) else in_a_row + 1
+                if in_a_row == 3:
+                    raise PriceError("3 cards in a row failed (the last: %s). Stopping here: run it again later." % exc)
+                continue
+            in_a_row = 0
             if row is None:
                 failed.append((iid, "TCGdex has no price for it"))
-                continue
-            added.append(row)
-            done.add(iid)
+            elif (iid, row["variant"]) in done:      # TCGdex lacks your printing, and the one it has is saved
+                skipped.append((iid, "already has today's row"))
+            else:
+                added.append(row)
+                done.add((iid, row["variant"]))
     finally:
         append_rows(path, added)    # keep what we got even if TCGdex stops us halfway
     return {"added": added, "skipped": skipped, "failed": failed}
@@ -518,7 +570,7 @@ def make_manual_row(item_id, price, name, kind, source, date, eur=None, variant=
             "price_eur": "" if eur is None else "%.2f" % eur}
 
 
-def render_show(item_id, rows, pts, trend):
+def render_show(item_id, rows, pts, trend, only=""):
     lines = []
     name = next((r["name"] for r in reversed(rows) if r.get("name")), "")
     lines.append("%s%s" % (item_id, "  " + name if name else ""))
@@ -536,8 +588,8 @@ def render_show(item_id, rows, pts, trend):
     if pts:
         st = stats(pts)
         lines.append("")
-        lines.append("  %s  %s to %s, %d day(s)" % (sparkline([v for _, v in pts]), st["from"],
-                                                    st["to"], st["points"]))
+        lines.append("  %s  %s to %s, %d day(s)%s" % (sparkline([v for _, v in pts]), st["from"],
+                                                      st["to"], st["points"], only))
         msg = "  first %s, last %s, high %s (%s), low %s" % (
             money(st["first"]), money(st["last"]), money(st["high"]), st["high_on"],
             money(st["low"]))
@@ -591,6 +643,7 @@ def build_parser():
     p.add_argument("item_id")
     p.add_argument("--days", type=int)
     p.add_argument("--source")
+    p.add_argument("--variant", help="one printing (default: the one with the most prices)")
     p.add_argument("--no-fetch", action="store_true", help="do not ask TCGdex for the quick trend")
 
     p = sub.add_parser("chart", parents=[common], help="an SVG line chart")
@@ -598,6 +651,7 @@ def build_parser():
     p.add_argument("--svg", required=True, help="output file")
     p.add_argument("--days", type=int)
     p.add_argument("--source")
+    p.add_argument("--variant", help="one printing (default: the one with the most prices)")
     p.add_argument("--title")
 
     p = sub.add_parser("movers", parents=[common], help="biggest percent changes")
@@ -615,8 +669,9 @@ def main(argv=None):
         return 2
     try:
         return run(args)
-    except PriceError as exc:
-        sys.stderr.write("prices: %s\n" % exc)
+    except (PriceError, OSError) as exc:
+        sys.stderr.write("prices: %s%s\n" % (exc, " (close the file if it is open in Excel, then run this again)"
+                                             if isinstance(exc, OSError) else ""))
         return 1
 
 
@@ -625,7 +680,9 @@ def run(args):
     path = os.path.join(args.dir, "prices.csv")
 
     if args.cmd == "update":
-        ids = [(i, None) for i in args.ids] if args.ids else tracked_ids(args.dir)
+        ids = tracked_ids(args.dir)
+        if args.ids:       # the printings you hold of each, else the one TCGdex prices first
+            ids = sum(([t for t in ids if t[0] == i] or [(i, None)] for i in args.ids), [])
         if not ids:
             raise PriceError("nothing to update: give card ids, or list them in %s/watchlist.txt "
                              "or %s/collection.csv" % (args.dir, args.dir))
@@ -661,11 +718,18 @@ def run(args):
                                                  row["source"], path))
         return 0
 
+    if args.cmd in ("show", "chart"):
+        of = [r for r in rows if not args.source or r.get("source") == args.source]
+        held = next((v for i, v in tracked_ids(args.dir) if i == args.item_id and v and one_printing(of, i, v)), None)
+        one = one_printing(of, args.item_id, held if args.variant is None else args.variant)
+        named = set(r.get("variant", "").lower() for r in rows if r["item_id"] == args.item_id) - {""}
+        which = next((r["variant"] for r in one if r.get("variant")), "") if len(named) > 1 else ""
+        pts = series(one, args.item_id, args.source, args.days, today)
+
     if args.cmd == "show":
         mine = sorted((r for r in rows if r["item_id"] == args.item_id
                        and (not args.source or r.get("source") == args.source)),
                       key=lambda r: r["date"])
-        pts = series(rows, args.item_id, args.source, args.days, today)
         trend = None
         if len(pts) < 7 and not args.no_fetch and not args.item_id.startswith("sealed/"):
             try:
@@ -678,13 +742,12 @@ def run(args):
                               "stats": stats(pts), "sparkline": sparkline([v for _, v in pts]),
                               "quick_trend": trend}, indent=2, ensure_ascii=False))
         else:
-            sys.stdout.write(render_show(args.item_id, mine, pts, trend))
+            sys.stdout.write(render_show(args.item_id, mine, pts, trend, which and " of %s" % which))
         return 0
 
     if args.cmd == "chart":
-        pts = series(rows, args.item_id, args.source, args.days, today)
         name = next((r["name"] for r in rows if r["item_id"] == args.item_id and r["name"]), "")
-        title = args.title or "%s%s, USD" % (name + " " if name else "", "(" + args.item_id + ")")
+        title = args.title or "%s%s%s, USD" % (name + " " if name else "", "(" + args.item_id + ")", which and " " + which)
         svg = svg_chart(pts, title)
         folder = os.path.dirname(args.svg)
         if folder:
@@ -707,7 +770,7 @@ def run(args):
     print("")
     for m in found:
         print("  %+7.1f%%  %-26s %-30s %s (%s) -> %s (%s)" % (
-            m["change_pct"], m["item_id"][:26], m["name"][:30], money(m["from"]), m["from_date"],
+            m["change_pct"], m["item_id"][:26], (m["name"][:30] + " " + m["variant"]).strip(), money(m["from"]), m["from_date"],
             money(m["to"]), m["to_date"]))
     if not found:
         print("  nothing to compare yet")

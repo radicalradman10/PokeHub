@@ -21,7 +21,7 @@ Where the data comes from:
   - Released sets: TCGdex (https://api.tcgdex.net/v2/en/sets, then /sets/{id}
     for the release date). Free, no key. TCGdex lists RELEASED sets only. Pokémon
     TCG Pocket sets (series "tcgp", digital only) are left out unless --pocket.
-    Responses are cached in cards/cache/tcgdex/ for 7 days.
+    Responses are cached in cards/cache/tcgdex/: the list of sets for 12 hours, the rest for 7 days.
   - Upcoming drops: research. Official sources first (pokemon.com news,
     press.pokemon.com, Pokémon Center product pages, retailer pre-order pages),
     then community news. Every drop needs a source URL. A drop stays
@@ -56,7 +56,9 @@ so: no retries, no other user agents.
 """
 
 import argparse
+import contextlib
 import datetime
+import importlib.util
 import json
 import os
 import re
@@ -73,7 +75,9 @@ TIMEOUT = 20
 PAUSE = 0.3          # seconds between network calls
 RETRY_WAIT = 2.0     # one retry when TCGdex answers 5xx
 DAY = 86400
-SET_TTL = 7 * DAY    # set lists and set details
+SET_TTL = 7 * DAY    # set details
+LIST_TTL = DAY / 2   # the list of sets: a run every day sees a new set that day
+BUDGET_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "card-budget", "budget.py")
 
 PRODUCTS = ("booster-box", "etb", "bundle", "collection", "tin", "blister", "pack", "other")
 PRODUCT_POINTS = {"booster-box": 10, "etb": 8, "bundle": 5, "collection": 5,
@@ -147,8 +151,11 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
     path = os.path.join(cache_dir, "tcgdex", cache_key(url)) if cache_dir else None
     have = path and os.path.isfile(path)
     if have and not refresh and time.time() - os.path.getmtime(path) < ttl:
-        with open(path, "rb") as fh:
-            return json.loads(fh.read().decode("utf-8"))
+        try:
+            with open(path, "rb") as fh:
+                return json.loads(fh.read().decode("utf-8"))
+        except (ValueError, OSError):
+            pass  # a cache file that is broken or can't be opened is a miss
     gap = time.time() - _last_call[0]
     if gap < PAUSE:
         time.sleep(PAUSE - gap)
@@ -162,18 +169,28 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
         if exc.code == 404:
             raise ScoutError("TCGdex has nothing at %s (404). Check the id." % url)
         if have:
-            sys.stderr.write("TCGdex did not answer (%s); using the cached copy.\n" % exc)
-            with open(path, "rb") as fh:
-                return json.loads(fh.read().decode("utf-8"))
+            try:
+                with open(path, "rb") as fh:
+                    data = json.loads(fh.read().decode("utf-8"))
+                sys.stderr.write("TCGdex did not answer (%s); using the cached copy.\n" % exc)
+                return data
+            except (ValueError, OSError):
+                pass
         raise ScoutError("TCGdex did not answer (%s). Try again later." % exc)
     try:
         data = json.loads(body.decode("utf-8"))
     except ValueError:
         raise ScoutError("TCGdex sent something that is not JSON for %s" % url)
     if path:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as fh:
-            fh.write(body)
+        tmp = path + ".%d.tmp" % os.getpid()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "wb") as fh:
+                fh.write(body)
+            os.replace(tmp, path)
+        except OSError:        # a file OneDrive holds: this run has its answer, the next one asks again
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
     return data
 
 
@@ -222,6 +239,17 @@ def write_json(path, data):
             time.sleep(0.2)
 
 
+def load_budget(path=BUDGET_PATH):
+    """card-budget's budget.py (for data_lock), or None when it is not next to this skill."""
+    path = os.path.abspath(path)
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location("card_budget", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def load_scout_config(data_dir):
     """The "scout" section of cards/config.json over the defaults (worth_it_score 75, horizon_days 90)."""
     cfg = read_json(os.path.join(data_dir, "config.json"), {})
@@ -256,7 +284,7 @@ def summarize_set(detail):
 def recent_sets(cache_dir, newest=8, since=None, pocket=False, refresh=False):
     """Newest English sets, newest first. TCGdex lists sets in release order, so this
     walks the list from the end and fetches /sets/{id} only for the sets it needs."""
-    listing = fetch_json(API + "/sets", cache_dir, SET_TTL, refresh)
+    listing = fetch_json(API + "/sets", cache_dir, LIST_TTL, refresh)
     skip = set() if pocket else pocket_ids(cache_dir, refresh)
     out, older = [], 0
     cap = 60 if since else newest
@@ -539,12 +567,14 @@ def build_parser():
     p.add_argument("--msrp", type=float)
     p.add_argument("--set", dest="set_name", default="")
     p.add_argument("--release-time", default="", help="e.g. 2027-02-06T09:00:00-05:00")
-    p.add_argument("--confirmed", action="store_true",
+    p.add_argument("--confirmed", action="store_true", default=None,
                    help="an official or retailer page shows it (default: rumour)")
+    p.add_argument("--rumour", dest="confirmed", action="store_false", help="with --replace: not confirmed after all")
     p.add_argument("--signal", action="append", default=[], metavar="KEY=VALUE")
     p.add_argument("--id", dest="drop_id")
     p.add_argument("--note", default="")
-    p.add_argument("--replace", action="store_true", help="overwrite a drop with the same id")
+    p.add_argument("--replace", action="store_true",
+                   help="update the drop with the same id; what you don't give again stays")
 
     sub.add_parser("score", parents=[common],
                    help="score every drop, write it back, print the ranking")
@@ -557,8 +587,10 @@ def main(argv=None):
         build_parser().print_help()
         return 2
     try:
-        return run(args)
-    except ScoutError as exc:
+        budget = None if args.cmd == "sets" else load_budget()
+        with (budget.data_lock(args.dir) if budget else contextlib.nullcontext()):  # drops.json: one run at a time
+            return run(args)
+    except (ScoutError, ValueError, OSError) as exc:  # ValueError: card-budget's BudgetError
         sys.stderr.write("scout: %s\n" % exc)
         return 1
 
@@ -590,11 +622,16 @@ def run(args):
     data = load_drops(args.dir)
 
     if args.cmd == "add":
-        signals = dict(parse_signal(s) for s in args.signal)
-        drop = make_drop(args.name, args.product, args.release, args.source, msrp=args.msrp,
-                         set_name=args.set_name, release_time=args.release_time,
-                         confirmed=args.confirmed, signals=signals, drop_id=args.drop_id,
-                         note=args.note)
+        old = next((d for d in data["drops"] if args.replace
+                    and d.get("id") == (args.drop_id or slugify(args.name))), {})
+        same_day = old.get("release") == args.release[:10]
+        drop = dict(old, **make_drop(        # --replace keeps what you don't give again
+            args.name, args.product, args.release, args.source,
+            msrp=old.get("msrp") if args.msrp is None else args.msrp, set_name=args.set_name or old.get("set", ""),
+            release_time=args.release_time or (old.get("release_time", "") if same_day else ""),
+            confirmed=old.get("confirmed") if args.confirmed is None else args.confirmed,
+            signals=dict(old.get("signals") or {}, **dict(parse_signal(s) for s in args.signal)),
+            drop_id=args.drop_id, note=args.note or old.get("note", "")))
         add_drop(data, drop, today, replace=args.replace)
         write_json(path, data)
         if args.json:

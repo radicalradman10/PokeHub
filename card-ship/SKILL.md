@@ -72,12 +72,14 @@ Checked 2026-12-02 on the official help pages. They change: check current.
   (Mon-Fri; public holidays are not skipped). Match it to the handling time
   on your listing.
 - `--value` is the order total the buyer paid; the signature rules use it.
+  `--item-price` (one item, before shipping and tax) is what the $20 envelope
+  rule uses, and `--cards` is how many cards are in the order.
 
 ## Steps
 
-1. When /card-resale records a sale, run `log ITEM --value TOTAL --order-ref N`.
-2. `pack --value TOTAL` (with `--kind sealed --product ...` or `--graded`) and
-   walk the user through the checklist.
+1. When /card-resale records a sale, run the `log` command it prints, with the
+   buyer's sales tax added to `--value` when it is known.
+2. Run the `pack` command `log` prints and walk the user through the checklist.
 3. The user buys the label themselves, on the marketplace or a label
    service, with signature confirmation when the tool says so. If they want
    help, Claude can fill the label form in their own browser and stops at the

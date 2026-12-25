@@ -56,6 +56,7 @@ FIELDS = ["item_id", "name", "kind", "set", "variant", "qty", "cost_each", "boug
           "sold_on", "sold_price", "note"]
 STATUSES = ("incoming", "held", "listed", "sold")
 SOURCE_PREF = ["tcgplayer-market", "ebay-sold", "user"]
+PRINTINGS = {"holo": "holofoil", "reverse": "reverse-holofoil"}     # TCGdex's word: the name prices.csv has
 GRADED_RX = re.compile(r"^(PSA|BGS|CGC|SGC|TAG|ACE|BECKETT)\b", re.I)
 CARD_ID_RX = re.compile(r"^[A-Za-z0-9.-]+-[A-Za-z0-9.]+$")  # set ids can hold hyphens: 30th-c-006, tk-dp-m-2
 SEALED_RX = re.compile(r"^sealed/[a-z0-9][a-z0-9-]*$")
@@ -89,23 +90,32 @@ def http_get(url, headers=None):
 def cached_json(data_dir, kind, key, url, max_age_days=CACHE_DAYS, offline=False):
     """JSON from cards/cache/collect-<kind>-<key>.json if fresh, else from url (stale cache if the fetch fails)."""
     path = os.path.join(data_dir, "cache", "collect-%s-%s.json" % (kind, key.replace("/", "_")))
-    have = os.path.exists(path)
-    if have and (offline or time.time() - os.path.getmtime(path) < max_age_days * 86400):
+    old = None
+    try:
         with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
+            old = json.load(fh)
+        if offline or time.time() - os.path.getmtime(path) < max_age_days * 86400:
+            return old
+    except (OSError, ValueError):
+        pass  # no cache file, or one that can't be read, is a miss
     if offline:
         raise CollectError("offline and nothing cached for %s %s" % (kind, key))
     try:
         body = http_get(url)
         doc = json.loads(body.decode("utf-8"))
     except (CollectError, ValueError) as e:
-        if have:
-            with open(path, encoding="utf-8") as fh:
-                return json.load(fh)
+        if old is not None:
+            return old
         raise CollectError(str(e))
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, ensure_ascii=False)
+    tmp = path + ".%d.tmp" % os.getpid()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:        # a file OneDrive holds: this run has its answer, the next one asks again
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
     return doc
 
 
@@ -147,10 +157,12 @@ def qty_text(x):
 
 
 def parse_date(s, what="date"):
-    try:
-        return datetime.datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
-    except ValueError:
-        raise CollectError("%s must be YYYY-MM-DD, got %r" % (what, s))
+    for form in ("%Y-%m-%d", "%m/%d/%Y"):       # Excel saves a CSV's dates as 12/24/2026
+        try:
+            return datetime.datetime.strptime(str(s)[:10], form).date()
+        except ValueError:
+            pass
+    raise CollectError("%s must be YYYY-MM-DD, got %r" % (what, s))
 
 
 def today_of(s):
@@ -161,10 +173,14 @@ def read_csv(path):
     if not os.path.exists(path):
         return []
     with open(path, newline="", encoding="utf-8-sig") as fh:
-        return [dict(r) for r in csv.DictReader(fh)]
+        rows = [dict(r) for r in csv.DictReader(fh)]
+    if rows and "item_id" not in rows[0]:        # read as it is, the next save would wipe every row
+        raise CollectError("%s: the first line must hold the column names (item_id, ...); undo your last edit" % path)
+    return rows
 
 
 def write_csv(path, rows, fields):
+    fields = fields + [k for k in (rows[0] if rows else {}) if k is not None and k not in fields]  # your own columns stay
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
@@ -246,7 +262,8 @@ def new_row(item_id, qty, cost, today, name="", kind="", set_name="", variant=""
     if not name:
         raise CollectError("no name for %s: pass --name (or let it look the card up on TCGdex)" % item_id)
     bought = parse_date(bought_on, "--bought-on").isoformat() if bought_on else today.isoformat()
-    return {"item_id": item_id, "name": name, "kind": kind, "set": set_name, "variant": variant,
+    return {"item_id": item_id, "name": name, "kind": kind, "set": set_name,
+            "variant": PRINTINGS.get(variant.strip().lower(), variant.strip()),
             "qty": qty_text(qty), "cost_each": "%.2f" % float(cost), "bought_on": bought, "store": store,
             "grade": grade, "status": status, "sold_on": "", "sold_price": "", "note": note}
 
@@ -268,23 +285,20 @@ def read_prices(path):
     return rows
 
 
+def printing_rows(rows, grade="", variant=""):
+    """(the prices that count for one copy, raw_for_graded): a graded copy's own grade, else raw prices; of
+    those its own printing's, another printing's only when there are none. The same in binder.py and resale.py."""
+    g = [r for r in rows if grade and r["variant"].lower() == grade.strip().lower()]
+    if g:
+        return g, False
+    rows = [r for r in rows if not GRADED_RX.match(r["variant"])]
+    own = [r for r in rows if variant and r["variant"].lower() == variant.strip().lower()]
+    return own or rows, bool(grade and rows)
+
+
 def latest_price(prices, item_id, grade="", variant=""):
     """(price, date, source, raw_for_graded) or None: the newest USD price for this item."""
-    rows = [r for r in prices if r["item_id"] == item_id]
-    raw = False
-    if grade:
-        g = [r for r in rows if r["variant"].lower() == grade.strip().lower()]
-        if g:
-            rows = g
-        else:
-            rows = [r for r in rows if not GRADED_RX.match(r["variant"])]
-            raw = bool(rows)
-    else:
-        rows = [r for r in rows if not GRADED_RX.match(r["variant"])]
-        if variant:
-            v = [r for r in rows if r["variant"].lower() == variant.lower()]
-            if v:
-                rows = v
+    rows, raw = printing_rows([r for r in prices if r["item_id"] == item_id], grade, variant)
     if not rows:
         return None
     last = max(r["date"] for r in rows)
@@ -299,7 +313,9 @@ def latest_price(prices, item_id, grade="", variant=""):
 
 def valuation(collection, prices, today):
     """Pure: every row not sold, with its price, value and gain; totals; unpriced; realized."""
-    rows, unpriced, sold = [], [], []
+    rows, unpriced, sold, by_item = [], [], [], {}
+    for p in prices:
+        by_item.setdefault(p["item_id"], []).append(p)
     for r in collection:
         status = r.get("status") or "held"
         qty, cost = num(r.get("qty"), 1), num(r.get("cost_each"))
@@ -309,7 +325,8 @@ def valuation(collection, prices, today):
                          "sold_price": sp, "sold_on": r.get("sold_on", ""),
                          "gain": round((sp - cost) * qty, 2) if sp is not None else None})
             continue
-        lp = latest_price(prices, r.get("item_id", ""), r.get("grade", ""), r.get("variant", ""))
+        iid = r.get("item_id", "")
+        lp = latest_price(by_item.get(iid, []), iid, r.get("grade", ""), r.get("variant", ""))
         base = {"item_id": r.get("item_id"), "name": r.get("name", ""), "kind": r.get("kind", ""),
                 "set": r.get("set", ""), "variant": r.get("variant", ""), "grade": r.get("grade", ""),
                 "status": status, "qty": qty, "cost_each": cost, "cost": round(cost * qty, 2),
@@ -431,7 +448,7 @@ def main(argv=None):
     p.add_argument("--name", default="")
     p.add_argument("--kind", choices=["card", "sealed"])
     p.add_argument("--set", dest="set_name", default="")
-    p.add_argument("--variant", default="", help="holo, normal, reverse ... (TCGdex variant)")
+    p.add_argument("--variant", default="", help="holofoil, normal, reverse-holofoil ... (as card-price names it)")
     p.add_argument("--grade", default="", help='e.g. "PSA 10"; empty for raw')
     p.add_argument("--bought-on", default="")
     p.add_argument("--store", default="")
@@ -544,7 +561,7 @@ def main(argv=None):
             write_csv(a.out, out, fields)
             print("Wrote %d row%s to %s (sold rows left out)." % (len(out), "" if len(out) == 1 else "s", a.out))
             return 0
-    except (CollectError, ValueError) as e:  # ValueError: card-budget's BudgetError (busy lock)
+    except (CollectError, ValueError, OSError) as e:  # ValueError: card-budget's BudgetError; OSError: a file in use
         print("binder.py: %s" % e, file=sys.stderr)
         return 1
     return 1

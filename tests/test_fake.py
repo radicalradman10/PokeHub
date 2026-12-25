@@ -298,5 +298,144 @@ class AuditFixes2(Base):
             fake.run_listing([1, 2], self.dir, offline=True)
 
 
+class StuckCache(Base):
+    def test_a_cache_that_cannot_be_read_or_saved_does_not_stop_the_check(self):
+        path = os.path.join(self.dir, "cache", "tcgdex", "en_sets_sv08.5.json")
+        os.makedirs(path)                                                # like a file OneDrive holds: it can't be opened
+        doc, note = fake.get_json("https://api.tcgdex.net/v2/en/sets/sv08.5", os.path.join(self.dir, "cache"), 999)
+        self.assertEqual((doc["id"], note), ("sv08.5", None))
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["en_sets_sv08.5.json"])
+
+
+class Wording(Base):
+    """A word counts unless the seller says no to it, and "no" or "not" must belong to that word."""
+
+    def score(self, text="", title="Umbreon ex 161/131 Prismatic Evolutions NM", **more):
+        return fake.score_listing(dict({"title": title, "text": text, "price": 1050, "market": 1077.81,
+                                        "seller_feedback": 2314}, **more))
+
+    def test_an_honest_seller_is_not_flagged(self):
+        for text in ("100% real, I don't sell fakes or proxies.", "100% authentic, not a fake or a proxy.",
+                     "No proxies, fakes, or replicas.", "No proxy cards, fan art, metal cards or gold cards", "NOT FAKE!",
+                     "No cheap fakes here", "None are fake", "Isn't a proxy", "we dont sell fake cards", "No fakes/proxies",
+                     "None of my cards are fake", "I don't sell any\nfakes or\nproxies.",
+                     "Full refund if it is not authentic.", "Money back if not authentic!",
+                     "Full refund if for any reason it is not authentic",
+                     "PayPal Goods & Services only, no friends and family.", "No F&F. No gift cards.",
+                     "I do not accept Zelle, Venmo or Cash App. eBay checkout only.", "We don't take payments through Zelle",
+                     "Not a stock photo, this is the exact card you will get.", "I never use stock photos",
+                     "Packs have never been weighed or searched.", "Factory sealed, not resealed.",
+                     "never resealed or weighed", "never opened or resealed", "no damaged or fake cards", "No PayPal or Zelle",
+                     "Contact me at any time with questions.", "not PSA graded",
+                     "not professionally graded"):
+            r = self.score(text)
+            self.assertEqual((r["score"], r["flags"]), (0, []), text)
+        for title in ("Umbreon ex 161/131 Full Art Card", "Umbreon ex 161/131 Alt-Art Card", "Umbreon ex PSA 10 candidate"):
+            self.assertEqual(self.score(title=title)["flags"], [], title)
+        self.assertTrue(any('"proxy"' in n for n in self.score("not a proxy")["notes"]))         # but it is pointed out
+
+    def test_a_no_that_belongs_to_another_word_excuses_nothing(self):
+        for want, texts in (
+                ("proxy", ("Not tournament legal proxy card", "Non Holo Proxy", "No returns, proxy card", "No, this is a proxy",
+                           "No returns\nProxy card\nShips fast", "Proxy card, not real", "Not resealed | Proxy",
+                           "Not resealed\nProxy card", "Not in pack, proxy", "Version 2.0 proxy", "Mint proxy card")),
+                ("replica", ("Not for play - replica", "Not a fake, it's a replica", "no trades. Replica",
+                             "Not a fake - replica")),
+                ("fake word", ("Not sure if fake, selling as is", "I don't know if it's a fake", "can't tell real or fake")),
+                ("not official", ("This is not an authentic card.", "Not real", "Unofficial card",
+                                  "If you want a cheap Charizard, this is not an authentic card but looks great")),
+                ("payment", ("No PayPal, Zelle only", "No Venmo, Zelle only", "No checks, cash app please", "No cash, Venmo",
+                             "No Venmo, Zelle please", "No Venmo Zelle only", "I don't sell fakes, f&f",
+                             "PayPal friends and\nFamily")),
+                ("resealed", ("No refunds. Resealed box.",)), ("contact", ("No rush, WhatsApp me", "contact me at 555-0100")),
+                ("photos", ("this is not the actual card", "Not my photo, stock photo")),
+                ("proxy", ("No Zelle, proxy card",)), ("art card", ("Custom art card",))):
+            for text in texts:
+                self.assertIn(want, self.codes(self.score(text)), text)
+        self.assertIn("proxy", self.codes(self.score("proxy card", title="Charizard 4/102 not resealed")))
+
+    def test_ebays_price_format_is_read_and_an_unread_price_is_said(self):
+        for price in ("US $189.99", "$189.99", "189.99 USD", 189.99):
+            self.assertIn("price", self.codes(self.score(price=price)), price)
+        self.assertTrue(any("not read" in n for n in self.score(price="C $189.99")["notes"]))
+
+
+class LikeWithLike(Base):
+    """A raw card is compared with raw prices, a graded one with prices for its grade."""
+
+    def check(self, title, prices="", **more):
+        os.makedirs(self.dir, exist_ok=True)
+        with open(os.path.join(self.dir, "prices.csv"), "w", encoding="utf-8-sig") as fh:
+            fh.write("date,item_id,name,kind,variant,source,price_usd,price_eur\n" + prices)
+        res = fake.run_listing(dict({"title": title, "price": 1050, "set": "sv08.5", "seller_feedback": 500}, **more),
+                               self.dir)
+        return res["market"], any("raw copy" in n for n in res["notes"])
+
+    def test_the_market_is_for_the_same_kind_of_copy(self):
+        both = ("12/20/2026,sv08.5-161,U,card,holofoil,tcgplayer-market,1070,\n"          # a date as Excel saves it
+                "2026-11-20,sv08.5-161,U,card,holofoil,tcgplayer-market,900,\n"
+                "2026-12-21,sv08.5-161,U,card,PSA 10,ebay-sold,3964.50,\n")
+        umbreon = "Umbreon ex 161/131 "
+        for title, want in (("NM", 1070), ("PSA 10 GEM MINT", 3964.5), ("PSA-10", 3964.5), ("PSA GEM MT 10", 3964.5), ("PSA Grade 10", 3964.5),
+                            ("PSA 10 candidate", 1070), ("PSA 10?", 1070), ("not graded", 1070)):
+            self.assertEqual(self.check(umbreon + title, both), (want, False), title)
+        # no price for that grade: the raw one still shows a price far too low, and a note says what it is
+        self.assertEqual(self.check(umbreon + "PSA 9", both), (1070, True))
+        self.assertEqual(self.check(umbreon + "PSA 9.5", both), (1070, True))
+        self.assertEqual(self.check(umbreon, both, cert="12345678"), (1070, True))
+        self.assertEqual(self.check(umbreon + "PSA 10"), (1077.81, True))                 # TCGdex has raw prices only
+        self.assertEqual(self.check(umbreon + "NM"), (1077.81, False))
+        self.assertEqual(self.check(umbreon + "NM", both.splitlines()[2] + "\n"), (1077.81, False))   # never raw from graded
+
+
+class DatabaseDown(Base):
+    def test_a_listing_is_still_scored(self):
+        import unittest.mock
+        import urllib.error
+        fake.http_get = self.real
+
+        def http(code):
+            return urllib.error.HTTPError("https://api.tcgdex.net/", code, "x", {}, None)
+        for trouble in (urllib.error.URLError("down"), TimeoutError("timed out"), http(503), http(429)):
+            with unittest.mock.patch.object(fake.urllib.request, "urlopen", side_effect=trouble) as net:
+                res = fake.run_listing(fixture("listing-scam.json"), self.dir)
+            self.assertEqual(net.call_count, 1)
+            self.assertIn("payment", self.codes(res))
+            self.assertTrue(any("number not checked" in n and "tcgdex" in n for n in res["notes"]))
+        fake.http_get = self.net
+        with self.assertRaises(fake.FakeError):                     # a set that doesn't exist is a mistake to fix
+            fake.run_listing(dict(fixture("listing-scam.json"), set="Not A Real Set"), self.dir)
+        real = self.net                                             # refused at the card: what the set said still counts
+
+        def set_only(url, headers=None):
+            if "/cards/" in url:
+                raise fake.Blocked("api.tcgdex.net answered 429")
+            return real(url)
+        fake.http_get = set_only
+        res = fake.run_listing(dict(fixture("listing-scam.json"), name="Sylveon ex"), os.path.join(self.tmp, "new"))
+        self.assertIn("name", self.codes(res))
+
+    def test_a_refusal_ends_the_requests(self):
+        import unittest.mock
+        import urllib.error
+        fake.http_get = self.real
+        for code in (403, 429):
+            err = urllib.error.HTTPError("https://api.tcgdex.net/", code, "x", {}, None)
+            with unittest.mock.patch.object(fake.urllib.request, "urlopen", side_effect=err) as net:
+                with self.assertRaises(fake.Blocked):
+                    fake.check_number("161/131", "sv08.5", None, self.dir)
+            self.assertEqual(net.call_count, 1)
+
+
+class NamedPrinting(Base):
+    check = LikeWithLike.check
+
+    def test_the_market_is_for_the_printing_the_title_names(self):
+        rows = ("2026-12-24,sv08.5-161,U,card,1st-edition,tcgplayer-market,15.59,\n"
+                "2026-12-25,sv08.5-161,U,card,unlimited,tcgplayer-market,3.80,\n")
+        for title, want in (("1st Edition", 15.59), ("First Edition", 15.59), ("Unlimited", 3.8), ("NM", 3.8)):
+            self.assertEqual(self.check("Umbreon ex 161/131 " + title, rows)[0], want, title)
+
+
 if __name__ == "__main__":
     unittest.main()

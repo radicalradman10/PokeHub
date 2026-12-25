@@ -266,14 +266,14 @@ class Build(Fixture):
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
         with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text.replace("Eevee ex", "Eevee </script><img src=x onerror=alert(1)>", 1))
+            fh.write(text.replace("Eevee ex", "Eevee <!--<script> </script><img src=x onerror=alert(1)>", 1))
         out, _ = dash.build(self.d, today=TODAY)
         with open(os.path.join(dash.HERE, "template.html"), encoding="utf-8") as fh:
             template = fh.read()
         with open(out, encoding="utf-8") as fh:
             page = fh.read()
-        self.assertEqual(page.lower().count("</script>"), template.lower().count("</script>"))
-        self.assertIn("Eevee <\\/script>", page)
+        self.assertEqual(page.count("<"), template.count("<"))       # none of the data's own: "<!--<script>" blanked the page
+        self.assertIn("Eevee \\u003c!--", page)
 
     def test_a_wrong_total_writes_nothing(self):
         fake = types.SimpleNamespace(**vars(binder))
@@ -514,6 +514,130 @@ class Door(unittest.TestCase):
                 dash.http_get("https://assets.tcgdex.net/en/sv/sv08.5/161/low.webp")
         finally:
             dash.urllib.request.urlopen, dash.PIC_PAUSE = real, pause
+
+
+class PriceSource(Fixture):
+    """The day a card's price starts coming from somewhere else is not a price move."""
+
+    def movers(self, *last):
+        with open(os.path.join(self.d, "prices.csv"), "a", encoding="utf-8", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["2026-11-20", "sv08.5-018", "Slowpoke", "card", "holofoil", "collectr", "10", ""])
+            for day, source, usd in last:
+                w.writerow([day, "sv08.5-018", "Slowpoke", "card", "holofoil", source, usd, ""])
+        with open(os.path.join(self.d, "collection.csv"), "a", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerow(["sv08.5-018", "Slowpoke", "card", "Prismatic Evolutions", "holofoil", "1", "5",
+                                     "", "", "", "held", "", "", ""])
+        data = dash.build(self.d, today=TODAY)[1]
+        return [m["change_pct"] for m in data["movers"]["up"] if m["item_id"] == "sv08.5-018"]
+
+    def test_a_new_source_is_not_a_move(self):
+        self.assertEqual(self.movers(("2026-12-02", "tcgplayer-market", "20")), [])
+
+    def test_the_same_source_still_is(self):
+        self.assertEqual(self.movers(("2026-12-02", "collectr", "20")), [100.0])
+
+    def test_two_printings_of_a_card_are_two_sell_checks(self):
+        with open(os.path.join(self.d, "collection.csv"), "a", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerow(["sv08.5-161", "Umbreon ex", "card", "Prismatic Evolutions", "reverse-holofoil", "1", "5",
+                                     "", "", "", "held", "", "", ""])
+        items = dash.build(self.d, today=TODAY)[1]["resale"]["items"]
+        self.assertEqual([(i["variant"], i["cost"]) for i in items if i["item_id"] == "sv08.5-161"],
+                         [("holofoil", 760.0), ("reverse-holofoil", 5.0)])
+
+
+class StuckPage(Fixture):
+    def test_a_page_in_use_for_a_moment_is_tried_again(self):
+        import unittest.mock
+        real, tries = os.replace, []
+
+        def flaky(src, dst):
+            tries.append(dst)
+            if len(tries) < 3:
+                raise PermissionError("in use")
+            return real(src, dst)
+        with unittest.mock.patch.object(os, "replace", flaky), unittest.mock.patch.object(dash.time, "sleep", lambda s: None):
+            out, _ = dash.build(self.d, today=TODAY)
+            self.assertEqual((os.path.isfile(out), len(tries)), (True, 3))
+            del tries[:]
+            dash._s_write(os.path.join(self.d, "config.json"), {"a": 1})
+            self.assertEqual(len(tries), 3)
+
+
+class Honest(Fixture):
+    """The page shows what the tools know: what a sold card really cost, and what your rules never buy."""
+
+    def add(self, name, *rows):
+        with open(os.path.join(self.d, name), "a", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+
+    def test_profit_counts_what_a_sold_card_cost(self):
+        def sold(iid, name, cost):
+            self.add("collection.csv", [iid, name, "card", "S", "holofoil", "1", cost, "2026-01-02", "", "", "sold", "2026-12-05", "60.00", ""])
+            self.add("ledger.csv", ["2026-12-05", "sell", iid, name, "1", "60.00", "60.00", "eBay", ""],
+                     ["2026-12-05", "fee", iid, name, "1", "", "8.35", "eBay", ""])
+
+        def profit():
+            b = dash.build(self.d, today=TODAY)[1]["budget"]
+            return b["profit_on_sold"], b["no_cost"]
+        self.assertEqual(profit(), (0, []))
+        sold("x-1", "Not in the ledger", "40.00")                    # the collection knows its cost
+        self.assertEqual(profit(), (11.65, []))
+        sold("x-2", "Pack pull", "")                                 # nothing paid: all of it is profit
+        self.assertEqual(profit(), (63.3, []))
+        sold("x-3", "Bought and logged", "50.00")                    # the ledger's own cost, once
+        self.add("ledger.csv", ["2026-11-05", "buy", "x-3", "Bought and logged", "1", "50.00", "50.00", "eBay", ""])
+        self.assertEqual(profit(), (64.95, []))
+        self.add("ledger.csv", ["2026-12-05", "sell", "x-4", "In neither", "1", "5.00", "5.00", "eBay", ""])
+        self.assertEqual(profit(), (69.95, ["In neither"]))          # its cost counts as $0, and the page says so
+
+    def test_only_the_copies_in_the_ledger_count_against_its_sales(self):
+        for cost, day in (("40.00", "2026-12-05"), ("35.00", "2026-10-01")):         # the older one was never in the ledger
+            self.add("collection.csv", ["x-1", "A", "card", "S", "holofoil", "1", cost, "2026-01-02", "", "", "sold", day, "60.00", ""])
+        self.add("ledger.csv", ["2026-12-05", "sell", "x-1", "A", "1", "60.00", "60.00", "eBay", ""])
+        self.assertEqual(dash.build(self.d, today=TODAY)[1]["budget"]["profit_on_sold"], 20.0)
+
+    def test_an_odd_value_is_shown_or_said_in_one_line(self):
+        self.write("drops.json", {"drops": [{"id": "a", "name": "A", "release": None}, {"id": "b", "name": "B", "release": "2027-01-02"},
+                                         {"id": "c", "name": "C", "release": "2026-01-02"}]})
+        out, data = dash.build(self.d, today=TODAY)
+        self.assertEqual([d["id"] for d in data["drops"]["drops"]], ["b", "a", "c"])
+        with open(os.path.join(self.d, "config.json"), encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        cfg.setdefault("resale", {})["trail_pct"] = "8%"
+        self.write("config.json", cfg)
+        code, _, err = run(["build", "--dir", self.d])
+        self.assertEqual((code, len(err.strip().splitlines()), os.path.isfile(out)), (1, 1, True), err)
+        self.assertIn("8%", err)
+
+    def test_what_your_rules_never_buy_is_marked(self):
+        path = os.path.join(self.d, "config.json")
+        with open(path, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        cfg["budget"].update(blocked=["day 2027"], allow_preorders=False)
+        self.write("config.json", cfg)
+        self.write("watch.json", {"items": []})
+        self.write("stock.json", {"results": [
+            {"url": "https://a.example/", "name": "Day box", "drop_id": "pokemon-day-2027-collection", "status": "in_stock", "price": 15},
+            {"url": "https://b.example/", "name": "Some ETB", "status": "preorder", "price": 50},
+            {"url": "https://c.example/", "name": "Some ETB", "status": "in_stock", "price": 50}]})
+        _, data = dash.build(self.d, today=TODAY)
+        self.assertEqual([s["barred"] for s in data["stock"]["items"]], ["blocked", "not allowed", ""])
+        self.assertEqual([d["id"] for d in data["drops"]["drops"] if d["barred"]], ["pokemon-day-2027-collection"])
+
+    def test_one_bad_value_cannot_blank_the_page(self):
+        with open(os.path.join(dash.HERE, "template.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn('try { tab = make(); } catch (e) {', page)
+        self.assertNotIn("v.join(", page.replace("Array.isArray(v) ? v.join(", ""))     # a list typed as plain text
+        self.assertNotIn("r.blocked.join(", page)
+
+    def test_the_page_shows_the_warnings_and_the_marks(self):
+        with open(os.path.join(dash.HERE, "template.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertEqual(page.count("...doubts(r)"), 2)                              # a sell signal and a review
+        for part in ("doubts(r).map(", "!s.barred && !overMax(s)", "!d.barred && ", 'd.barred ? chip("neutral", "Blocked")'):
+            self.assertIn(part, page)
 
 
 if __name__ == "__main__":

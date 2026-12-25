@@ -36,7 +36,7 @@ python3 "${CLAUDE_SKILL_DIR}/snipe.py" plan --drop ID --store "Pokémon Center" 
 python3 "${CLAUDE_SKILL_DIR}/snipe.py" plan --from-order ID          # a card-resale proposal
 python3 "${CLAUDE_SKILL_DIR}/snipe.py" ready ID                      # the run sheet
 python3 "${CLAUDE_SKILL_DIR}/snipe.py" countdown ID --wait           # exits when it is time to be on the page
-python3 "${CLAUDE_SKILL_DIR}/snipe.py" confirm ID --total 32.38 --yes "<the user's reply, word for word>"
+python3 "${CLAUDE_SKILL_DIR}/snipe.py" confirm ID --total 32.38 --yes "<the user's reply, word for word>" [--price 14.99]
 python3 "${CLAUDE_SKILL_DIR}/snipe.py" bought ID --total 32.38 --order-no N
 python3 "${CLAUDE_SKILL_DIR}/snipe.py" missed ID --note "sold out"   # or: cancel ID, list
 ```
@@ -59,7 +59,7 @@ card-budget must sit next to this folder (`../card-budget/budget.py`). If it
 is missing, the tool says "run /card-budget" and plans nothing. The budget
 check includes your price rules: an order over its product type's rule
 (`budget.max_price_by_type`, the type from the drop) is not planned, and is
-stopped at checkout if the store's price came in higher.
+stopped at checkout if the store's price came in higher (`confirm --price`).
 
 ## Setup, by the user, once per store
 
@@ -75,6 +75,9 @@ stopped at checkout if the store's price came in higher.
    release time with its offset. Stores rarely publish an exact time: use the
    time the user expects the listing to go live, or `--at now` for something
    in stock now. Price defaults to the drop's MSRP. Only a PASS becomes `ready`.
+   `--preorder` is for one the store charges when it is placed: it counts in
+   this month's budget. `--no-preorder` turns a proposed pre-order into a buy
+   on release day.
 2. **Run sheet.** `ready ID` and go through it with the user: release time in
    their timezone, T-minus, the checklist, and the exact question Claude will
    ask at the end.
@@ -87,12 +90,15 @@ stopped at checkout if the store's price came in higher.
 5. **Add to cart.** When Add to cart appears, set the planned quantity, never
    more and never over the store's per-customer limit, and add it. Go to
    checkout. Check the cart: the item, the quantity, nothing else in it.
-6. **Stop at the final button.** Read the total on the screen. Ask, in one
+6. **Stop at the final button.** Read the total and the price each. Ask, in one
    message: "Place order: 2 x Pokémon Day 2027 Collection at Pokémon Center,
    $32.38 total. Yes?"
 7. **Record the yes.** `confirm ID --total <screen total> --yes "<reply>"`.
-   If it prints "Not recorded", do not click: ask again. A total above the
-   plan needs a yes that names the new total.
+   Add `--price <price each on the screen>` when it is not the planned price;
+   a total above the plan needs it, so the price rule is checked at the real
+   price, and a yes that names the new total. A yes that says anything beyond
+   this one order ("yes once it drops", "yes, buy one") does not count.
+   If it prints "Not recorded", do not click: ask again.
 8. **Place it.** Only after "Recorded your yes", click Place order once.
    Read the order number on the confirmation page and run `bought`.
 9. **If it sells out**, errors or the queue ends: `missed ID --note ...`

@@ -43,6 +43,7 @@ timeout). On 403 or 429 the tool stops: no retries, no other user agents.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -131,8 +132,8 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
         try:
             with open(path, "rb") as fh:
                 return json.loads(fh.read().decode("utf-8"))
-        except ValueError:
-            pass  # a broken cache file is a miss
+        except (ValueError, OSError):
+            pass  # a cache file that is broken or can't be opened is a miss
     gap = time.time() - _last_call[0]
     if gap < PAUSE:
         time.sleep(PAUSE - gap)
@@ -151,7 +152,7 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
                     data = json.loads(fh.read().decode("utf-8"))
                 sys.stderr.write("TCGdex did not answer (%s); using the cached copy.\n" % exc)
                 return data
-            except ValueError:
+            except (ValueError, OSError):
                 pass
         raise ChaseError("TCGdex did not answer (%s). Try again later." % exc)
     try:
@@ -159,11 +160,15 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
     except ValueError:
         raise ChaseError("TCGdex sent something that is not JSON for %s" % url)
     if path:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".%d.tmp" % os.getpid()
-        with open(tmp, "wb") as fh:
-            fh.write(body)
-        os.replace(tmp, path)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "wb") as fh:
+                fh.write(body)
+            os.replace(tmp, path)
+        except OSError:        # a file OneDrive holds: this run has its answer, the next one asks again
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
     return data
 
 

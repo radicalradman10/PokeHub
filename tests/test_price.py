@@ -297,8 +297,8 @@ class AuditFixes(unittest.TestCase):
         self.assertEqual([r["item_id"] for r in prices.read_rows(p)], ["a", "b"])
 
     def test_movers_ignore_graded_sales_and_other_sources(self):
-        rows = [row("2026-11-20", "a", 100), row("2026-12-02", "a", 101),
-                dict(row("2026-12-02", "a", 900, source="ebay-sold"), variant="PSA 10")]
+        rows = [row("2026-11-20", "a", 100), row("2026-12-02", "a", 101), row("2026-12-02", "a", 150, source="ebay-sold"),
+                dict(row("2026-11-20", "a", 500), variant="PSA 10"), dict(row("2026-12-02", "a", 900), variant="PSA 10")]
         found, _ = prices.movers(rows, 7, D(2026, 12, 2))
         self.assertEqual([round(m["change_pct"], 1) for m in found], [1.0])
 
@@ -313,6 +313,189 @@ class AuditFixes2(Base):
             fh.write("{half")
         self.assertEqual(prices.fetch_json(url, cache)["id"], "sv08.5-161")
         self.assertEqual(os.listdir(os.path.dirname(path)), [prices.cache_key(url)])
+
+
+def card(cid, **usd):
+    """A TCGdex card priced per printing: card("x-1", holofoil=5)."""
+    return {"id": cid, "name": cid.upper(),
+            "pricing": {"tcgplayer": dict((k.replace("_", "-"), {"marketPrice": v}) for k, v in usd.items())}}
+
+
+class Cards(Base):
+    """A collection of made-up cards, and a TCGdex that knows them."""
+
+    def setUp(self):
+        Base.setUp(self)
+        self.cards = {"x-1": card("x-1", holofoil=5.0, reverse_holofoil=1.0), "x-2": card("x-2", unlimited=45.0, holofoil=90.0)}
+        prices.http_get = self.get
+
+    def get(self, url, headers=None):
+        self.calls.append(url)
+        got = self.cards[url.rsplit("/", 1)[1]]
+        if isinstance(got, Exception):
+            raise got
+        return json.dumps(got).encode("utf-8")
+
+    def hold(self, *rows):
+        with open(os.path.join(self.dir, "collection.csv"), "w", encoding="utf-8") as fh:
+            fh.write("item_id,kind,variant,grade,status\n" + "".join("%s,card,%s,%s,held\n" % r for r in rows))
+
+    def got(self):
+        return [(r["date"][-2:], r["item_id"], r["variant"], r["price_usd"]) for r in self.rows()]
+
+
+class Printings(Cards):
+    """Every printing you hold gets its own row a day."""
+
+    def test_each_printing_held_is_saved_once_a_day(self):
+        self.hold(("x-1", "reverse-holofoil", ""), ("x-1", "Holofoil", ""), ("x-1", "holofoil", ""), ("x-2", "unlimited", ""))
+        want = [("02", "x-1", "reverse-holofoil", "1.00"), ("02", "x-1", "holofoil", "5.00"), ("02", "x-2", "unlimited", "45.00")]
+        run("update", "--dir", self.dir, "--today", "2026-12-02")
+        self.assertEqual(self.got(), want)
+        self.assertEqual(len(self.calls), 2)                    # one fetch a card, not one a printing
+        run("update", "--dir", self.dir, "--today", "2026-12-02")
+        self.assertEqual(self.got(), want)
+
+    def test_a_printing_tcgdex_lacks_falls_back_once(self):
+        self.hold(("x-2", "1st-edition", ""), ("x-2", "shadowless", ""))
+        run("update", "--dir", self.dir, "--today", "2026-12-02")
+        run("update", "--dir", self.dir, "--today", "2026-12-02")
+        self.assertEqual(self.got(), [("02", "x-2", "holofoil", "90.00")])
+
+    def test_update_with_an_id_saves_the_printing_you_hold(self):
+        self.hold(("x-2", "unlimited", ""))
+        run("update", "x-2", "x-1", "--dir", self.dir, "--today", "2026-12-02")
+        self.assertEqual(self.got(), [("02", "x-2", "unlimited", "45.00"), ("02", "x-1", "holofoil", "5.00")])
+
+    def two(self):
+        return [dict(row("2026-11-20", "x-1", 1), variant="reverse-holofoil"),
+                dict(row("2026-12-02", "x-1", 1), variant="reverse-holofoil"), row("2026-12-02", "x-1", 5)]
+
+    def test_a_second_printing_is_not_a_price_move(self):
+        self.assertEqual(prices.movers(self.two(), 7, D(2026, 12, 2))[0][0]["change_pct"], 0.0)
+        later = self.two() + [row("2026-12-12", "x-1", 6), dict(row("2026-12-12", "x-1", 2), variant="reverse-holofoil")]
+        found, _ = prices.movers(later, 7, D(2026, 12, 12))
+        self.assertEqual([(m["variant"], round(m["change_pct"])) for m in found], [("reverse-holofoil", 100), ("holofoil", 20)])
+
+    def test_show_and_chart_follow_one_printing(self):
+        prices.append_rows(self.csv, self.two())
+        args = ("--dir", self.dir, "--today", "2026-12-02")
+        show = lambda *a: json.loads(run("show", "x-1", "--no-fetch", "--json", *(args + a))[1])["series"]
+        self.assertEqual(show(), [["2026-11-20", 1.0], ["2026-12-02", 1.0]])
+        self.assertEqual(show("--variant", "holofoil"), [["2026-12-02", 5.0]])
+        svg = os.path.join(self.tmp, "c.svg")
+        self.assertEqual(run("chart", "x-1", "--svg", svg, *args)[0], 0)
+        self.assertIn("2 days", run("chart", "x-1", "--svg", svg, "--variant", "holofoil", *args)[2])
+
+
+class OneBadCard(Cards):
+    """A card that fails is noted and skipped; a refusal, or three failures in a row, ends the run."""
+
+    def run_all(self, **cards):
+        self.cards = dict((k.replace("_", "-"), v) for k, v in cards.items())
+        self.hold(*[(k, "holofoil", "") for k in self.cards])
+        return run("update", "--dir", self.dir, "--today", "2026-12-02")
+
+    def test_a_bad_card_is_skipped(self):
+        odd = card("x-2")
+        odd["pricing"] = {"tcgplayer": {"holofoil": {"marketPrice": "n/a"}}}
+        code, out, _ = self.run_all(x_1=prices.HttpError(0, "u", "timed out"), x_2=odd, x_3=card("x-3", holofoil=3.0),
+                                    x_4=prices.HttpError(500, "u"), x_5=["not a card"], x_6=card("x-6", holofoil=6.0))
+        self.assertEqual((code, [r["item_id"] for r in self.rows()]), (0, ["x-3", "x-6"]))
+        self.assertEqual(out.count("FAILED"), 4)
+
+    def test_a_refusal_stops_at_once(self):
+        for http in (403, 429):
+            with self.subTest(http=http):
+                del self.calls[:]
+                code, _, err = self.run_all(x_1=prices.HttpError(http, "u"), x_2=card("x-2", holofoil=2.0))
+                self.assertEqual((code, len(self.calls)), (1, 1))
+                self.assertIn("Stopping", err)
+
+    def test_three_failures_in_a_row_stop_and_keep_what_was_saved(self):
+        down = prices.HttpError(0, "u", "no network")
+        code, _, err = self.run_all(x_1=card("x-1", holofoil=1.0), x_2=down, x_3=down, x_4=down, x_5=card("x-5", holofoil=5.0))
+        self.assertEqual((code, [r["item_id"] for r in self.rows()]), (1, ["x-1"]))
+        self.assertIn("3 cards in a row", err)
+
+
+class OpenFiles(Cards):
+    def update(self):
+        self.hold(("x-1", "holofoil", ""))
+        return run("update", "--dir", self.dir, "--today", "2026-12-02")
+
+    def test_a_cache_that_cannot_be_saved_does_not_stop_the_run(self):
+        open(os.path.join(self.dir, "cache"), "w").close()               # a file where the folder should be
+        self.assertEqual((self.update()[0], len(self.rows())), (0, 1))
+
+    def test_prices_csv_open_in_excel_is_a_clear_error(self):
+        os.makedirs(self.csv)                                            # like Excel's lock: it can't be opened
+        code, _, err = self.update()
+        self.assertEqual((code, "open in Excel" in err), (1, True))
+
+    def test_excel_dates_are_read(self):
+        with open(self.csv, "w", encoding="utf-8") as fh:
+            fh.write("date,item_id,price_usd\n12/2/2026,x-1,5\n2026-12-03,x-1,6\n")
+        self.assertEqual([r["date"] for r in prices.read_rows(self.csv)], ["2026-12-02", "2026-12-03"])
+        with open(self.csv, "a", encoding="utf-8") as fh:
+            fh.write("24/12/2026,x-1,5\n")
+        err = io.StringIO()
+        with redirect_stderr(err):                                       # one odd row must not stop the daily run
+            self.assertEqual(len(prices.read_rows(self.csv)), 2)
+        self.assertIn("24/12/2026", err.getvalue())
+
+
+class LostHeader(unittest.TestCase):
+    def test_a_price_file_that_lost_its_column_names_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "prices.csv")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n" + ",".join(prices.HEADER) + "\n2026-12-01,x-1,X,card,holofoil,user,5,\n")
+            with self.assertRaisesRegex(prices.PriceError, "column names"):
+                prices.read_rows(path)
+
+
+class HeldCache(Cards):
+    def test_a_cache_file_another_program_holds_is_a_miss(self):
+        import unittest.mock
+        cache = os.path.join(self.dir, "cache")
+        url = prices.card_url("x-1")
+        self.assertEqual(prices.fetch_json(url, cache)["id"], "x-1")
+        real = open
+
+        def held(path, mode="r", *a, **k):
+            if str(path).startswith(cache) and mode == "rb":
+                raise PermissionError("in use")
+            return real(path, mode, *a, **k)
+        del self.calls[:]
+        with unittest.mock.patch("builtins.open", held):
+            self.assertEqual(prices.fetch_json(url, cache)["id"], "x-1")
+        self.assertEqual(len(self.calls), 1)                             # asked again instead of stopping
+
+
+class Reviewed(Cards):
+    def test_a_bad_card_held_in_three_printings_is_asked_for_once(self):
+        self.cards = {"x-1": prices.HttpError(404, "u"), "x-2": prices.HttpError(500, "u"), "x-3": card("x-3", holofoil=3.0)}
+        self.hold(*([("x-1", v, "") for v in ("normal", "holofoil")] + [("x-2", v, "") for v in ("normal", "holofoil", "reverse-holofoil")]
+                    + [("x-3", "holofoil", "")]))
+        self.assertEqual(run("update", "--dir", self.dir, "--today", "2026-12-02")[0], 0)
+        self.assertEqual([r["item_id"] for r in self.rows()], ["x-3"])
+        self.assertEqual([u[-3:] for u in self.calls], ["x-1", "x-2", "x-2", "x-3"])     # x-2: its one second try
+
+    def test_refresh_asks_for_a_card_once_not_once_a_printing(self):
+        self.hold(("x-1", "holofoil", ""), ("x-1", "reverse-holofoil", ""))
+        run("update", "--refresh", "--dir", self.dir, "--today", "2026-12-02")
+        self.assertEqual((len(self.rows()), len(self.calls)), (2, 1))
+
+    def test_show_and_chart_follow_the_source_and_the_printing_you_hold(self):
+        psa = [dict(row(d, "x-1", p, source="ebay-sold"), variant="PSA 10") for d, p in (("2026-11-20", 90), ("2026-12-02", 95))]
+        raw = [dict(row(d, "x-1", p), variant=v) for v, p in (("1st-edition", 5), ("unlimited", 2)) for d in ("2026-12-01", "2026-12-02")]
+        prices.append_rows(self.csv, psa + raw)
+        self.hold(("x-1", "unlimited", ""))
+        args = ("x-1", "--dir", self.dir, "--today", "2026-12-02")
+        show = lambda *a: [p for _, p in json.loads(run("show", "--no-fetch", "--json", *(args + a))[1])["series"]]
+        self.assertEqual((show(), show("--source", "ebay-sold")), ([2.0, 2.0], [90.0, 95.0]))
+        self.assertEqual(run("chart", "--source", "ebay-sold", "--svg", os.path.join(self.tmp, "c.svg"), *args)[0], 0)
 
 
 if __name__ == "__main__":

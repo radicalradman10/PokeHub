@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 import os
@@ -345,7 +346,7 @@ class AuditFixes(unittest.TestCase):
         self.assertFalse(os.path.exists(lock))
 
     def test_a_bad_date_or_amount_is_an_error_not_skipped(self):
-        for row in ("12/1/2026,buy,,x,1,10,10,,\r\n", "2026-12-01,buy,,x,1,10,,,\r\n"):
+        for row in ("24/12/2026,buy,,x,1,10,10,,\r\n", "2026-12-01,buy,,x,1,10,,,\r\n"):
             with self.assertRaises(budget.BudgetError) as e:
                 budget.read_ledger(self.ledger(row))
             self.assertIn(row.split(",")[0], str(e.exception))
@@ -368,3 +369,66 @@ class StaleLock(unittest.TestCase):
             with self.assertRaises(budget.BudgetError):
                 with budget.data_lock(d, wait=0.2):
                     pass
+
+
+class AuditFixes3(unittest.TestCase):
+    def test_etb_in_a_name_is_an_etb(self):
+        for name in ("Pokemon Center ETB: Flowing Fists", "Flowing Fists ETB", "2 ETBs (sealed)"):
+            self.assertEqual(budget.product_type({"name": name}), "etb", name)
+        self.assertEqual(budget.product_type({"name": "Letbox Collection"}), "other")
+        self.assertEqual(budget.product_type({"name": "Mega Tin/Box"}), "tin")
+
+    def test_blocked_typed_as_text_is_names_with_commas_between(self):
+        for text in ("Delta Reign", "Blooming Waters, Delta Reign", "Delta Reign,"):
+            self.assertIsNone(budget._blocked_hit({"name": "Flowing Fists ETB"}, text), text)
+            self.assertIn("Delta Reign", budget._blocked_hit({"name": "Delta Reign ETB"}, text), text)
+
+
+class HandEdited(unittest.TestCase):
+    setUp, tearDown, ledger = AuditFixes.setUp, AuditFixes.tearDown, AuditFixes.ledger
+
+    def test_excel_dates_count_in_their_month(self):
+        rows = budget.read_ledger(self.ledger("12/1/2026,buy,,x,1,10,10,,\r\n1/5/2026,buy,,x,1,7,7,,\r\n"))
+        self.assertEqual([r["date"] for r in rows], ["2026-12-01", "2026-01-05"])
+        self.assertEqual(budget.month_spend(rows, "2026-12-24"), 10)
+
+    def test_a_row_is_added_on_its_own_line_under_your_own_columns(self):
+        path = os.path.join(self.d, "ledger.csv")
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write("amount,date,type,name,why\r\n10,2026-12-01,buy,x,gift")        # no line end, as Notepad can leave it
+        budget.append_ledger(path, {"date": "2026-12-02", "type": "buy", "name": "y", "qty": 1, "amount": 5})
+        with open(path, encoding="utf-8", newline="") as fh:
+            rows = [tuple(r.values()) for r in csv.DictReader(fh)]
+        self.assertEqual(rows, [("10", "2026-12-01", "buy", "x", "gift"), ("5.00", "2026-12-02", "buy", "y", "")])
+
+    def test_a_ledger_that_lost_its_column_names_is_an_error_not_zero_spent(self):
+        path = self.ledger("2026-12-01,buy,,x,1,10,10,,\r\n")
+        with open(path, encoding="utf-8", newline="") as fh:
+            text = fh.read()
+        for hurt in ("\r\n" + text, "," * 8 + "\r\n" + text, text.split("\n", 1)[1] * 2):
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                fh.write(hurt)
+            for touch in (lambda: budget.read_ledger(path), lambda: budget.append_ledger(path, {"type": "buy", "amount": 5})):
+                with self.assertRaisesRegex(budget.BudgetError, "column names"):
+                    touch()
+            with open(path, encoding="utf-8", newline="") as fh:
+                self.assertEqual(fh.read(), hurt)
+
+
+class StuckLock(unittest.TestCase):
+    """A lock file that can't be made or looked at (OneDrive holds it) is a busy one: wait, then say so."""
+
+    def test_it_gives_up_in_time(self):
+        import unittest.mock
+        for where, name in ((os, "open"), (os.path, "getmtime")):
+            tries = iter(range(50))
+
+            def refuse(*a):
+                if next(tries, None) is None:
+                    raise AssertionError("it never gives up")
+                raise PermissionError("in use")
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                open(os.path.join(d, ".lock"), "w").close()
+                with unittest.mock.patch.object(where, name, refuse), self.assertRaises(budget.BudgetError):
+                    with budget.data_lock(d, wait=0.2):
+                        pass

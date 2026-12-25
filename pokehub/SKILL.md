@@ -93,15 +93,19 @@ bookmark opens that tab; printing prints every tab.
   sparkline.
 - **Stock**: one block per product with your price rule for its type, the best
   offer first. A page over the rule says by how much ("Pre-order · $2.99 over"),
+  one your rules never buy says "blocked" or "not allowed" (pre-orders are off),
   and one card-stock can't read says why in plain words; its own note is in the
   tooltip. A page has no max of its own: the same rule decides at every store.
 - **Drops, Sell signals, Budget**: the same numbers the skills print.
   The rule behind each one is behind its "i" button, so the tables stay short.
-  A drop whose MSRP is over its type's price rule says "Over your rule" and is
-  never worth buying. A sell signal's full reason is in its tooltip. A sell or
+  A drop whose MSRP is over its type's price rule says "Over your rule", one on
+  your blocked list says "Blocked", and neither is ever worth buying. A sell
+  signal's full reason is in its tooltip, and what card-resale doubts about its
+  price (it is old, or for ungraded copies) is under it. A sell or
   review row, there and in Needs you, also says what one copy nets: the latest
   price less the fees of the marketplace under Settings, "Fees for", before
-  postage (the number `resale.py fees` prints).
+  postage (the number `resale.py fees` prints). Profit on what sold takes a
+  card's cost from the ledger, or from your collection if you never logged the buy.
 - **Settings**: every rule in `cards/config.json`, in groups: the price rules
   (booster box, ETB, bundle, Ultra-Premium Collection, Super-Premium
   Collection, poster collection, tech sticker collection, tin, mini tin,
@@ -111,6 +115,10 @@ bookmark opens that tab; printing prints every tab.
   changed and keeps the old file as `.bak` (plus a dated `.bak-YYYYmmdd-HHMMSS-micro`, newest 10 kept); if the file changed since the page
   loaded (a run, another window) it says so and saves nothing. Opened as a file
   instead of from the app, the tab shows the same values and changes nothing.
+
+A value a tab can't show gives an error in that tab; the others still work.
+When the tools themselves can't read a file or a rule, `build` says which one
+and the last page stays.
 
 The page is one file with no scripts from the web. It loads card pictures
 from TCGdex when it is opened, and works offline without them. Light and dark

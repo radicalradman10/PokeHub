@@ -237,8 +237,8 @@ class AuditFixes(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d)
         p = os.path.join(d, "c.csv")
         with open(p, "w", encoding="utf-8-sig", newline="") as fh:
-            fh.write("id,name\nx,Pikachu\n")
-        self.assertEqual(binder.read_csv(p)[0]["id"], "x")
+            fh.write("item_id,name\nx,Pikachu\n")
+        self.assertEqual(binder.read_csv(p)[0]["item_id"], "x")
 
     def test_latest_price_averages_the_newest_day(self):
         rows = [{"date": "2026-12-02", "item_id": "a", "variant": "holofoil", "source": "ebay-sold", "price": p}
@@ -283,3 +283,62 @@ class AddLock(unittest.TestCase):
                 code = binder.main(["--dir", d, "add", "sealed/x", "--cost", "5", "--name", "X", "--offline"])
             self.assertEqual((code, seen), (0, [True]))
             self.assertFalse(os.path.exists(os.path.join(d, ".lock")))
+
+
+class Printings(unittest.TestCase):
+    def row(self, variant, price, day=2, source="tcgplayer-market"):
+        return {"date": D(2026, 12, day), "item_id": "x-1", "variant": variant, "source": source, "price": price}
+
+    def test_a_raw_copy_is_never_priced_from_a_graded_sale(self):
+        rows = [self.row("holofoil", 10.0, day=1), self.row("PSA 10", 900.0)]
+        self.assertEqual(binder.latest_price(rows, "x-1", variant="holofoil")[0], 10.0)
+        self.assertIsNone(binder.latest_price(rows[1:], "x-1", variant="holofoil"))
+
+    def test_your_own_printing_decides_the_price(self):
+        # yours has only an older Collectr price: another printing's fresh price is still not yours
+        rows = [self.row("unlimited", 45.0, day=1, source="collectr"), self.row("1st-edition", 200.0)]
+        self.assertEqual(binder.latest_price(rows, "x-1", variant="Unlimited")[:3], (45.0, D(2026, 12, 1), "collectr"))
+        self.assertEqual(binder.latest_price(rows[1:], "x-1", variant="unlimited")[0], 200.0)
+
+    def test_a_slab_with_no_graded_price_uses_its_own_printings_raw_price(self):
+        rows = [self.row("unlimited", 45.0, day=1), self.row("1st-edition", 200.0, day=1), self.row("unlimited", 46.0)]
+        self.assertEqual(binder.latest_price(rows, "x-1", grade="PSA 6", variant="1st-edition"),
+                         (200.0, D(2026, 12, 1), "tcgplayer-market", True))
+
+
+class HandEdited(unittest.TestCase):
+    def test_what_excel_and_you_changed_is_kept(self):
+        self.assertEqual(binder.parse_date("1/5/2026"), D(2026, 1, 5))
+        with self.assertRaises(binder.CollectError):
+            binder.parse_date("24/12/2026")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "collection.csv")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(",".join(binder.FIELDS) + ",box,\nsv08.5-161,Umbreon ex,card,,,1,760,4/18/2026,,,held,,,,A3,gift\n")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(binder.main(["--dir", d, "add", "sealed/x-etb", "--cost", "50", "--name", "X"]), 0)
+            self.assertEqual([(r.get("box"), r.get("")) for r in binder.read_csv(path)], [("A3", "gift"), ("", "")])
+
+    def test_a_file_that_lost_its_column_names_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, row = os.path.join(d, "collection.csv"), "sv08.5-161,Umbreon ex,card,,,1,760,2026-04-18,,,held,,,\n"
+            for hurt in ("\n" + ",".join(binder.FIELDS) + "\n" + row, "," * 13 + "\n" + row, row + row):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(hurt)
+                code, _, err = run(["--dir", d, "add", "sealed/x-etb", "--cost", "50", "--name", "X"])
+                self.assertEqual((code, "column names" in err), (1, True), err)
+                with open(path, encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), hurt)
+
+    def test_a_printing_is_named_the_way_its_prices_are(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("reverse", "Holo", "1st-edition"):
+                self.assertEqual(run(["--dir", d, "add", "x-1", "--cost", "0", "--name", "X", "--variant", name, "--offline"])[0], 0)
+            self.assertEqual([r["variant"] for r in binder.read_csv(os.path.join(d, "collection.csv"))],
+                             ["reverse-holofoil", "holofoil", "1st-edition"])
+
+    def test_a_cache_that_cannot_be_saved_does_not_stop_an_add(self):
+        import unittest.mock
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(binder, "http_get", lambda url: b'{"id": "x-1"}'):
+            open(os.path.join(d, "cache"), "w").close()                  # a file where the folder should be
+            self.assertEqual(binder.card_info(d, "x-1")["id"], "x-1")

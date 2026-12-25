@@ -298,3 +298,89 @@ class ReplaceRetry(unittest.TestCase):
             self.assertTrue(os.path.exists(path))
             self.assertEqual(len(srcs), 3)
             self.assertTrue(srcs[0].endswith(".%d.tmp" % os.getpid()))
+
+
+class StuckCache(Base):
+    def test_a_broken_or_stuck_cache_file_is_a_miss(self):
+        cache = os.path.join(self.dir, "cache")
+        path = os.path.join(cache, "tcgdex", "en_sets_me06.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as fh:
+            fh.write("{half")
+        self.assertEqual(scout.fetch_json(scout.API + "/sets/me06", cache)["id"], "me06")
+        os.remove(path)
+        os.makedirs(path)                                                # like a file OneDrive holds: it can't be opened
+        self.assertEqual(scout.fetch_json(scout.API + "/sets/me06", cache)["id"], "me06")
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["en_sets_me06.json"])
+
+
+class AuditFixes(Base):
+    ADD = ["--name", "Test ETB", "--product", "etb", "--release", "2027-01-30", "--source", "https://example.com/a"]
+
+    def add(self, *extra):
+        code, _, err = run("add", "--dir", self.dir, "--today", "2026-12-02", *(self.ADD + list(extra)))
+        self.assertEqual(code, 0, err)
+        with open(os.path.join(self.dir, "drops.json"), encoding="utf-8") as fh:
+            return json.load(fh)["drops"][0]
+
+    def test_the_list_of_sets_is_read_again_after_12_hours(self):
+        cache = os.path.join(self.dir, "cache")
+        scout.recent_sets(cache, newest=3)
+        for hours, asked in ((11, []), (13, [scout.API + "/sets"])):
+            del self.calls[:]
+            for name in os.listdir(os.path.join(cache, "tcgdex")):
+                path = os.path.join(cache, "tcgdex", name)
+                os.utime(path, (scout.time.time() - hours * 3600,) * 2)
+            scout.recent_sets(cache, newest=3)
+            self.assertEqual(self.calls, asked)
+
+    def test_replace_keeps_what_is_not_given_again(self):
+        old = self.add("--msrp", "49.99", "--set", "Test", "--release-time", "09:00", "--note", "two per person",
+                       "--confirmed", "--signal", "limit_per_customer=2")
+        new = self.add("--replace", "--signal", "chase_usd=420")
+        self.assertEqual(new, dict(old, signals=dict(old["signals"], chase_usd=420)))
+        moved = self.add("--replace", "--msrp", "59.99", "--release", "2027-02-06")
+        self.assertEqual((moved["msrp"], moved["note"], moved["release_time"]), (59.99, "two per person", ""))
+
+    def test_drops_are_read_and_written_under_the_lock(self):
+        import unittest.mock
+        seen, lock = [], os.path.join(self.dir, ".lock")
+
+        def spy(what, real):
+            def call(path, *a):
+                if path.endswith("drops.json"):
+                    seen.append((what, os.path.exists(lock)))
+                return real(path, *a)
+            return call
+        with unittest.mock.patch.multiple(scout, read_json=spy("read", scout.read_json),
+                                          write_json=spy("write", scout.write_json)):
+            self.add()
+            self.assertEqual(run("score", "--dir", self.dir)[0], 0)
+        self.assertEqual(seen, [("read", True), ("write", True)] * 2)
+
+
+class HeldCache(Base):
+    def test_a_cache_file_another_program_holds_is_a_miss(self):
+        import unittest.mock
+        cache = os.path.join(self.dir, "cache")
+        url = scout.API + "/sets/me06"
+        self.assertEqual(scout.fetch_json(url, cache)["id"], "me06")
+        real = open
+
+        def held(path, mode="r", *a, **k):
+            if str(path).startswith(cache) and mode == "rb":
+                raise PermissionError("in use")
+            return real(path, mode, *a, **k)
+        del self.calls[:]
+        with unittest.mock.patch("builtins.open", held):
+            self.assertEqual(scout.fetch_json(url, cache)["id"], "me06")
+        self.assertEqual(len(self.calls), 1)                             # asked again instead of stopping
+
+
+class Unconfirm(Base):
+    ADD, add = AuditFixes.ADD, AuditFixes.add
+
+    def test_a_replace_can_make_a_drop_a_rumour_again(self):
+        self.add("--confirmed")
+        self.assertTrue(self.add("--replace")["confirmed"])
+        self.assertFalse(self.add("--replace", "--rumour")["confirmed"])

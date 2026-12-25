@@ -82,8 +82,8 @@ TYPE_LABELS = {"booster-box": "booster box", "etb": "ETB", "bundle": "bundle",
                "tin": "tin", "mini-tin": "mini tin", "blister": "blister", "other": "everything else"}
 PRODUCTS = ("booster-box", "etb", "bundle", "collection", "ultra-premium-collection", "super-premium-collection",
             "poster-collection", "tech-sticker-collection", "tin", "mini-tin", "blister", "pack", "other")
-# words in a name (lower case, hyphens as spaces), the most specific first; a leading space means a whole word
-_NAME_TYPES = (("elite trainer box", "etb"), ("ultra premium collection", "ultra-premium-collection"),
+# words in a name (lower case, punctuation as spaces), the most specific first; a leading space means a whole word
+_NAME_TYPES = (("elite trainer box", "etb"), (" etb", "etb"), ("ultra premium collection", "ultra-premium-collection"),
                ("super premium collection", "super-premium-collection"), ("poster collection", "poster-collection"),
                ("tech sticker collection", "tech-sticker-collection"), ("mini tin", "mini-tin"),
                ("booster box", "booster-box"), ("booster display", "booster-box"), ("bundle", "bundle"),
@@ -114,13 +114,13 @@ def data_lock(data_dir, wait=10.0, stale=600.0):
         try:
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError):      # PermissionError: Windows, while the last lock is being deleted
             try:
                 if time.time() - os.path.getmtime(path) > stale:
                     os.remove(path)
                     continue
             except OSError:
-                continue
+                pass
             if time.time() > end:
                 raise BudgetError("%s is busy (another card-skill run holds %s); try again" % (data_dir, path))
             time.sleep(0.1)
@@ -177,6 +177,13 @@ def _qty(x):
     return int(q) if q == int(q) else q
 
 
+def _check_names(path, first, header):
+    """A file that lost its column names would be read as an empty one: $0 spent."""
+    if first is not None and not set(first) & set(header):
+        raise BudgetError("%s: the first line must hold the column names (%s, ...); undo your last edit"
+                          % (path, header[0]))
+
+
 def read_ledger(path):
     """Rows of ledger.csv with qty, unit_price and amount as numbers. Missing file: []."""
     if path and os.path.isdir(path):
@@ -185,7 +192,9 @@ def read_ledger(path):
         return []
     rows = []
     with open(path, encoding="utf-8-sig", newline="") as fh:
-        for r in csv.DictReader(fh):
+        table = csv.DictReader(fh)
+        _check_names(path, table.fieldnames, LEDGER_HEADER)
+        for r in table:
             if not any((v or "").strip() for v in r.values() if isinstance(v, str)):
                 continue
             row = {k: (v or "").strip() if isinstance(v, str) else v for k, v in r.items() if k}
@@ -194,6 +203,8 @@ def read_ledger(path):
             row["unit_price"] = _num(row.get("unit_price"))
             row["amount"] = _num(row.get("amount"), None)
             try:
+                if "/" in row.get("date", ""):          # Excel saves a CSV's dates as 12/24/2026
+                    row["date"] = datetime.datetime.strptime(row["date"], "%m/%d/%Y").date().isoformat()
                 datetime.date.fromisoformat(row.get("date", ""))
             except ValueError:
                 row["amount"] = None
@@ -204,21 +215,34 @@ def read_ledger(path):
     return rows
 
 
-def append_ledger(path, row):
-    """Append one row to ledger.csv, writing the header if the file is new."""
+def append_row(path, row, header):
+    """Append one row to a CSV under the file's own columns, on its own line even when the last one has no end
+    (a file saved by hand). A new file gets `header`."""
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
-    new = not os.path.exists(path) or os.path.getsize(path) == 0
+    text = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8-sig", newline="") as fh:
+            text = fh.read()
+    own = next(csv.reader(text.splitlines()), None)
+    _check_names(path, own, header)
     with open(path, "a", encoding="utf-8", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=LEDGER_HEADER, extrasaction="ignore")
-        if new:
+        if own and not text.endswith(("\n", "\r")):
+            fh.write("\r\n")
+        w = csv.DictWriter(fh, fieldnames=own or header, extrasaction="ignore")
+        if not own:
             w.writeheader()
-        out = dict((k, row.get(k, "")) for k in LEDGER_HEADER)
-        for k in ("unit_price", "amount"):
-            if out[k] != "":
-                out[k] = "%.2f" % float(out[k])
-        w.writerow(out)
+        w.writerow(row)
+
+
+def append_ledger(path, row):
+    """Append one row to ledger.csv, writing the header if the file is new."""
+    out = dict((k, row.get(k, "")) for k in LEDGER_HEADER)
+    for k in ("unit_price", "amount"):
+        if out[k] != "":
+            out[k] = "%.2f" % float(out[k])
+    append_row(path, out, LEDGER_HEADER)
 
 
 # ---------------------------------------------------------------- the check
@@ -282,7 +306,7 @@ def units_this_month(ledger, item, today):
 def _blocked_hit(item, blocked):
     iid = str(item.get("item_id") or "").strip().lower()
     name = " ".join(str(item.get("name") or "").lower().split())
-    for b in blocked or []:
+    for b in [x.strip() for x in blocked.split(",")] if isinstance(blocked, str) else blocked or []:
         term = " ".join(str(b).lower().split())
         if not term:
             continue
@@ -299,7 +323,7 @@ def _found_type(item):
     for t in sorted(PRICE_TYPES, key=len, reverse=True):           # "-mini-tin" before "-tin"
         if slug == t or slug.endswith("-" + t):
             return t
-    name = " " + " ".join(str(item.get("name") or "").lower().replace("-", " ").split()) + " "
+    name = " %s " % " ".join("".join(c if c.isalnum() else " " for c in str(item.get("name") or "").lower()).split())
     for words, t in _NAME_TYPES:
         if words in name and (not words.startswith(" ") or (words + " ") in name or (words + "s ") in name):
             return t
@@ -652,7 +676,7 @@ def main(argv=None):
             with data_lock(a.dir):
                 return cmd_log(a)
         return {"check": cmd_check, "log": cmd_log, "status": cmd_status}[a.cmd](a)
-    except BudgetError as e:
+    except (BudgetError, OSError) as e:  # OSError: a file in use
         print("budget.py: %s" % e, file=sys.stderr)
         return 1
 

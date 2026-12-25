@@ -30,12 +30,13 @@ Red flags and weights (each counted once; the score is the sum, capped at 100):
   price       price / market under 0.30: +45, under 0.50: +35,
               under 0.70: +20, under 0.85: +8. No market: a note, no flag.
               Market comes from --market, the listing, cards/prices.csv
-              (card-price), or the card's TCGplayer market on TCGdex.
+              (card-price), or the card's TCGplayer market on TCGdex. A graded
+              copy is compared with prices for its grade; when there are none,
+              with a raw copy's, and a note says so.
   fake words  proxy, replica / reproduction, orica, fan art / fan made,
               "not original" / unofficial / non-authentic, fake / counterfeit
               (+40); novelty, "art card" (+30); custom, metal / gold card
-              (+25); reprint (+20). A word after "not" / "no" ("not a proxy")
-              is a note, not a flag.
+              (+25); reprint (+20).
   sealed      resealed (+35); weighed / searched / mapped / heavy or light
               packs (+25); repack / mystery pack (+20); no shrink wrap on
               sealed product (+15); "unsearched" (+5).
@@ -55,6 +56,10 @@ Red flags and weights (each counted once; the score is the sum, capped at 100):
               at that number has another name: +35; no such number in the
               set: +20; the printed total does not match the set: +15.
 
+A word that a "no" or "not" belongs to is a note, not a flag: "I don't sell
+fakes or proxies", "no friends and family", "refund if it is not authentic".
+"Non holo proxy" and "no returns, proxy card" say no to something else: a flag.
+
 Exit codes: 0 done (whatever the score), 1 an error, or for `number` a flag
 was raised (impossible number, wrong name, wrong printed total).
 
@@ -68,10 +73,12 @@ cardCount.total (with secret rares). Numbers above official and up to total
 are secret rares; above total cannot exist. Trainer Gallery and Galarian
 Gallery cards (TG05/TG30, GG01/GG70) are their own sets on TCGdex (swsh9tg,
 swsh12.5gg). Set data is cached in cards/cache/ for 7 days, cards for 24 h.
-Every request goes through http_get; a 403 or 429 stops the run.
+Every request goes through http_get; a 403 or 429 ends the requests. When
+TCGdex does not answer, a listing is still scored, without the number check.
 """
 
 import argparse
+import contextlib
 import csv
 import datetime
 import json
@@ -96,7 +103,11 @@ class FakeError(Exception):
     pass
 
 
-class Blocked(FakeError):
+class NoAnswer(FakeError):
+    """TCGdex is down or said no: nothing was learnt about the card."""
+
+
+class Blocked(NoAnswer):
     pass
 
 
@@ -121,11 +132,11 @@ def http_get(url, headers=None):
         if e.code == 404:
             raise NotFound("not found: %s" % url)
         if e.code >= 500:
-            raise FakeError("%s is having trouble (HTTP %d): try again in a few minutes"
-                            % (urllib.parse.urlsplit(url).netloc, e.code))
-        raise FakeError("HTTP %d from %s" % (e.code, url))
-    except urllib.error.URLError as e:
-        raise FakeError("network error for %s: %s" % (url, e.reason))
+            raise NoAnswer("%s is having trouble (HTTP %d): try again in a few minutes"
+                           % (urllib.parse.urlsplit(url).netloc, e.code))
+        raise NoAnswer("HTTP %d from %s" % (e.code, url))
+    except OSError as e:        # URLError, or a time-out while reading
+        raise NoAnswer("network error for %s: %s" % (url, getattr(e, "reason", e)))
 
 
 def cache_key(url):
@@ -147,7 +158,7 @@ def get_json(url, cache_dir, ttl, now=None):
         try:
             with open(path, encoding="utf-8") as fh:
                 old = json.load(fh)
-        except ValueError:
+        except (ValueError, OSError):
             pass
     if old is not None and now - os.path.getmtime(path) < ttl:
         return old, None
@@ -160,13 +171,17 @@ def get_json(url, cache_dir, ttl, now=None):
     try:
         doc = json.loads(body.decode("utf-8"))
     except ValueError:
-        raise FakeError("TCGdex sent something that is not JSON for %s" % url)
+        raise NoAnswer("TCGdex sent something that is not JSON for %s" % url)
     if path:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".%d.tmp" % os.getpid()
-        with open(tmp, "wb") as fh:
-            fh.write(body)
-        os.replace(tmp, path)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "wb") as fh:
+                fh.write(body)
+            os.replace(tmp, path)
+        except OSError:        # a file OneDrive holds: this run has its answer, the next one asks again
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
     return doc, None
 
 
@@ -333,8 +348,6 @@ def check_number(number, set_query, name=None, data_dir="cards", now=None, with_
             mk = tcgplayer_market(card)
             if mk:
                 res["card"]["market"] = mk
-        except Blocked:
-            raise
         except FakeError as e:
             res["notes"].append("card details not fetched: %s" % e)
     return res
@@ -381,39 +394,38 @@ def _rx(*parts):
     return re.compile("|".join(parts), re.I)
 
 
-NEGATORS = {"not", "no", "never", "non", "isnt", "isn't", "nor", "without", "zero", "0"}
-
-# (code, weight, pattern, reason, negatable)
+# (code, weight, pattern, reason)
 WORDS = [
     ("not official", 40, _rx(r"\bnot (an? )?(original|authentic|official|genuine|real)\b",
                              r"\bnon[\s-]?(authentic|official|original)\b", r"\bunofficial\b"),
-     "the listing says it is not an official card", False),
+     "the listing says it is not an official card"),
     ("fake word", 40, _rx(r"\bfakes?\b", r"\bcounterfeits?\b", r"\bknock[\s-]?offs?\b"),
-     "the listing itself calls it fake or counterfeit", True),
-    ("proxy", 40, _rx(r"\bprox(y|ies)\b"), "a proxy is a printed copy, not a real card", True),
+     "the listing itself calls it fake or counterfeit"),
+    ("proxy", 40, _rx(r"\bprox(y|ies)\b"), "a proxy is a printed copy, not a real card"),
     ("replica", 40, _rx(r"\breplicas?\b", r"\brepro(duction)?s?\b"),
-     "a replica or reproduction is not a real card", True),
-    ("orica", 40, _rx(r"\boricas?\b"), "'orica' is the name for fan-made custom cards", True),
-    ("fan made", 40, _rx(r"\bfan[\s-]?(art|made)\b"), "fan art and fan-made cards are not official", True),
-    ("novelty", 30, _rx(r"\bnovelty\b"), "'novelty' means it is not a playable official card", True),
-    ("art card", 30, _rx(r"\bart cards?\b"), "an 'art card' is usually a print of card art, not the card", True),
+     "a replica or reproduction is not a real card"),
+    ("orica", 40, _rx(r"\boricas?\b"), "'orica' is the name for fan-made custom cards"),
+    ("fan made", 40, _rx(r"\bfan[\s-]?(art|made)\b"), "fan art and fan-made cards are not official"),
+    ("novelty", 30, _rx(r"\bnovelty\b"), "'novelty' means it is not a playable official card"),
+    ("art card", 30, _rx(r"(?<!full[\s-])(?<!alt[\s-])(?<!alternate[\s-])\bart cards?\b"),
+     "an 'art card' is usually a print of card art, not the card"),
     ("custom", 25, _rx(r"\bcustom(ised|ized)?\b"),
-     "custom cards are not official (check it is not just a custom case or display)", True),
+     "custom cards are not official (check it is not just a custom case or display)"),
     ("metal/gold", 25, _rx(r"\b(metal|gold(en)?|gold[\s-]?(plated|foil))\s+cards?\b",
                            r"\b(24k|24 karat)\b"),
      "official metal cards came only in a few premium collections; most 'metal' or 'gold' cards "
-     "for sale are novelty prints", True),
+     "for sale are novelty prints"),
     ("reprint", 20, _rx(r"\bre-?prints?\b"),
-     "'reprint' can mean an unofficial copy; official reprints exist too, so ask which", True),
+     "'reprint' can mean an unofficial copy; official reprints exist too, so ask which"),
 ]
 SEALED = [
-    ("resealed", 35, _rx(r"\bre[\s-]?seal(ed|s)?\b"), "resealed product has been opened", False),
+    ("resealed", 35, _rx(r"\bre[\s-]?seal(ed|s)?\b"), "resealed product has been opened"),
     ("weighed", 25, _rx(r"\bweigh(ed|ted)?\b", r"\b(heavy|light) packs?\b", r"\bsearched\b", r"\bmapped\b"),
-     "weighed or searched packs have had the hits taken out", True),
+     "weighed or searched packs have had the hits taken out"),
     ("repack", 20, _rx(r"\brepack(ed|s)?\b", r"\bmystery (packs?|box(es)?|bundles?)\b"),
-     "a repack or mystery pack is put together by the seller, not sealed by the maker", True),
+     "a repack or mystery pack is put together by the seller, not sealed by the maker"),
     ("unsearched", 5, _rx(r"\bunsearched\b"),
-     "'unsearched' is said about loose packs, which can be weighed or searched", False),
+     "'unsearched' is said about loose packs, which can be weighed or searched"),
 ]
 NO_SHRINK = _rx(r"\bno shrink", r"\bwithout (the )?shrink", r"\bshrink[\s-]?(wrap)? ?(missing|removed|torn|off)\b",
                 r"\bunshrunk\b", r"\bopened (box|case)\b")
@@ -422,12 +434,30 @@ PAYMENT = _rx(r"\bfriends? ?(and|&|n) ?family\b", r"\bf ?& ?f\b", r"\bfnf\b", r"
               r"\bwestern union\b", r"\bcrypto\b", r"\bbitcoin\b", r"\bbtc\b", r"\busdt\b",
               r"\bgift ?cards?\b", r"\bpay(ment)? (off|outside)( of)? (the )?(ebay|platform|site|app)\b",
               r"\boff[\s-]?platform\b")
-CONTACT = _rx(r"\bwhats ?app\b", r"\btelegram\b", r"\btext me\b", r"\bcontact me (at|on)\b")
+CONTACT = _rx(r"\bwhats ?app\b", r"\btelegram\b", r"\btext me\b", r"\bcontact me (at|on)\b(?! any)")
+
+# A "no" excuses one of these words only when nothing but small words and other listed ones (x) stand between.
+# Only words of one kind share a "no": "no Zelle, proxy card" is still a proxy.
+LISTED = _rx(*[w[2].pattern for w in WORDS + SEALED])
+PAID = _rx(PAYMENT.pattern, CONTACT.pattern)
+LIST_ENDS = re.compile(r"(?:,?\s*(?:%s))*,?\s*(?:or|nor|and)\s+(?:%s)" % (PAID.pattern, PAID.pattern), re.I)
+CLAUSE_END = re.compile(r"[!?;|•]|\.(?!\d)|\s[-–—]+\s")
+NO = re.compile(r"(?:\b(?:no|not|non|nor|never|none|neither|without|zero|cannot"
+                r"|(?:do|does|did|is|are|was|were|have|has|wo|ca)n'?t)|(?<![\w.,/])0)"
+                r"(?:[^\w,]+(?:x(?: cards?| packs?| items?)?,?|\w+ or|cards?|packs?|items?|a|an|any|the|of|my|our|or|and|are"
+                r"|be|been|ever|cheap|sell|selling|sold|trade|ship|use|take|accept|do|have|ask|for|pay|send|payments?"
+                r"|through|via|with|by|as|professionally|psa|cgc|bgs))*[^\w,]*$")
+IF = re.compile(r"\bif(?:\W+(?:it|it's|they|they're|you|this|the|cards?|items?|is|are|find|found|that|turns?|out|to|be"
+                r"|for|any|reason))*\W*$")
+INSTEAD = re.compile(r"\s(?:only|ok|okay|preferred|instead|works)\b")          # "no Venmo, Zelle only"
 STOCK = _rx(r"\bstock (photo|image|picture)s?\b", r"\bfor reference only\b", r"\bphotos? (is |are )?for reference\b",
             r"\bimages? (is |are )?for illustration\b", r"\brepresentative (photo|image|picture)s?\b",
             r"\bnot (the )?actual (photo|image|item|card)s?\b")
-GRADED = _rx(r"\b(psa|cgc|bgs|beckett|sgc|tag)\s?(10|9\.5|9|8\.5|8|7\.5|7|6|5|4|3|2|1)\b",
-             r"\bgraded\b", r"\bslab(bed)?\b")
+GRADE = _rx(r"(?<!potential )(?<!possible )\b(psa|cgc|bgs|beckett|sgc|tag|ace)[\s-]?"
+            r"(?:(?:graded?|gem|mint|mt|nm|ex|vg|pristine|perfect)[\s-]?)*(10|[1-9](?:\.5)?)\b"
+            r"(?!\.\d|\s*(?:\?|candidate|contender|potential|worthy|quality))")        # "PSA 10 candidate" is a raw card
+GRADED = _rx(GRADE.pattern, r"\bgraded\b", r"\bslab(bed)?\b")
+GRADED_RX = re.compile(r"^(PSA|BGS|CGC|SGC|TAG|ACE|BECKETT)\b", re.I)  # same as card-collect/binder.py
 CERT = re.compile(r"\b\d{7,12}\b")
 FOREIGN = _rx(r"\bjapanese\b", r"\bjapan\b", r"\bjpn?\b", r"\bkorean\b", r"\bchinese\b", r"\bs-?chinese\b",
               r"\bt-?chinese\b", r"\bthai\b", r"\bindonesian\b")
@@ -450,35 +480,39 @@ def _f(x):
     if x is None or x == "":
         return None
     try:
-        return float(str(x).replace("$", "").replace(",", ""))
+        return float(re.sub(r"(?i)^\s*(us|usd)\b|[$,]|\s*(usd|%)\s*$", "", str(x)))    # eBay writes "US $189.99"
     except ValueError:
         return None
 
 
-def _negated(text, start):
-    clause = re.split(r"[.!?;]", text[max(0, start - 30):start])[-1]
-    before = re.findall(r"[\w']+", clause.lower())
-    return any(w in NEGATORS for w in before[-3:])
+def _negated(text, m):
+    """True when a "no" or "not" before match m belongs to it."""
+    paid = PAID.fullmatch(m.group())
+    before = (PAID if paid else LISTED).sub("x", CLAUSE_END.split(text[max(0, m.start() - 200):m.start()])[-1])
+    if m.group().startswith(("no ", "not ", "without ")):       # has its own: only "refund if it is not authentic"
+        return bool(IF.search(before))
+    no = NO.search(before)
+    if no and paid and "," in no.group() and not re.search(r"\b(?:or|nor|and)\W*$", before) \
+            and not LIST_ENDS.match(text, m.end()):
+        return False                    # "no Venmo, Zelle please" asks for Zelle; "no Zelle, Venmo or Cash App" is one list
+    return bool(no) and not INSTEAD.match(text, m.end())
 
 
-def _search(rx, text, negatable):
-    """(hit, negated_hit): the first plain match, and the first negated one."""
-    neg = None
-    for m in rx.finditer(text):
-        if negatable and _negated(text, m.start()):
-            neg = neg or m.group(0)
-            continue
-        return m.group(0), neg
-    return None, neg
+def _search(rx, text):
+    """(plain, negated): the distinct matches in lower-case text, in order. A "|" is a line break."""
+    plain, negated = [], []
+    for m in rx.finditer(text.replace("|", " ")):
+        found = negated if _negated(text, m) else plain
+        if m.group() not in found:
+            found.append(m.group())
+    return plain, negated
 
 
-def _all(rx, text):
-    """Every distinct match, in order."""
-    seen = []
-    for m in rx.finditer(text):
-        if m.group(0) not in seen:
-            seen.append(m.group(0))
-    return seen
+def grade_of(title, cert=None):
+    """'psa 10', 'graded' for a slab whose grade the title does not say, '' for a raw card."""
+    hits = " ".join(_search(GRADED, title.lower())[0])
+    m = GRADE.search(hits)
+    return "%s %s" % m.groups() if m else ("graded" if hits or cert else "")
 
 
 def country(s):
@@ -486,17 +520,24 @@ def country(s):
     return "US" if s in US else s.upper()
 
 
-def score_listing(listing, number_result=None, home=HOME, today=None):
-    """Pure function. Returns {"score", "band", "flags": [{code, weight, reason}], "notes"}."""
+def score_listing(listing, number_result=None, home=HOME, today=None, down=None):
+    """Pure function. Returns {"score", "band", "flags": [{code, weight, reason}], "notes"}.
+    down: why TCGdex could not check the number."""
     L = dict(listing or {})
     title = str(L.get("title") or "")
-    body = " ".join([title, str(L.get("text") or ""), str(L.get("description") or "")])
-    text = " ".join(body.replace("’", "'").split())
+    body = "|".join([title, str(L.get("text") or ""), str(L.get("description") or "")]).replace("’", "'")
+    # a new line ends the sentence, unless it starts with a small letter: then the line only wrapped
+    text = " ".join(re.sub(r"\s*\n\s*(?=[^a-z\s])", "|", body).split())
     low = text.lower()
-    flags, notes = [], []
+    flags, notes, denied = [], [], []
 
     def flag(code, weight, reason):
         flags.append({"code": code, "weight": int(weight), "reason": reason})
+
+    def search(rx):
+        plain, negated = _search(rx, low)
+        denied.extend(negated)
+        return plain
 
     # price
     price, market = _f(L.get("price")), _f(L.get("market"))
@@ -510,30 +551,26 @@ def score_listing(listing, number_result=None, home=HOME, today=None):
                 break
     elif price is not None:
         notes.append("no market price to compare with: run /card-price or pass --market")
+    elif L.get("price"):
+        notes.append("price not read, so not compared: %s (give it in US dollars)" % L["price"])
 
     # words
-    for code, w, rx, why, negatable in WORDS:
-        hit, neg = _search(rx, low, negatable)
-        if hit:
-            flag(code, w, "says \"%s\": %s" % (hit, why))
-        elif neg:
-            notes.append("mentions \"%s\" after a 'not' or 'no': read that sentence yourself" % neg)
+    for code, w, rx, why in WORDS + SEALED:
+        hits = search(rx)
+        if hits:
+            flag(code, w, "says \"%s\": %s" % (hits[0], why))
     sealed = L.get("sealed") is True
-    for code, w, rx, why, negatable in SEALED:
-        hit, neg = _search(rx, low, negatable)
-        if hit:
-            flag(code, w, "says \"%s\": %s" % (hit, why))
     if sealed:
-        hit, _ = _search(NO_SHRINK, low, False)
-        if hit:
-            flag("no shrink", 15, "says \"%s\": sealed product should arrive in its factory wrap" % hit)
+        hits = search(NO_SHRINK)
+        if hits:
+            flag("no shrink", 15, "says \"%s\": sealed product should arrive in its factory wrap" % hits[0])
 
     # payment and contact
-    hits = _all(PAYMENT, low)
+    hits = search(PAYMENT)
     if hits:
         flag("payment", 35, "asks for %s: payment off the platform has no buyer protection"
              % ", ".join('"%s"' % h for h in hits))
-    hits = _all(CONTACT, low)
+    hits = search(CONTACT)
     if hits:
         flag("contact", 15, "moves the chat to %s: off the platform its protection is gone"
              % ", ".join('"%s"' % h for h in hits))
@@ -577,12 +614,15 @@ def score_listing(listing, number_result=None, home=HOME, today=None):
         flag("photos", 20, "the photos are stock or borrowed (Claude checked): you are not seeing the card "
                            "you would get")
     else:
-        hit, _ = _search(STOCK, low, False)
-        if hit:
-            flag("photos", 20, "says \"%s\": you are not seeing the card you would get" % hit)
+        hits = search(STOCK)
+        if hits:
+            flag("photos", 20, "says \"%s\": you are not seeing the card you would get" % hits[0])
         else:
             notes.append("photos: Claude should look for real photos of this exact copy, front and back, "
                          "and set stock_photo if they are stock or taken from elsewhere")
+    if denied:
+        notes.append("mentions %s but seems to say no to it: read that sentence yourself"
+                     % ", ".join('"%s"' % d for d in denied))
 
     # overseas English sealed
     ships = L.get("ships_from")
@@ -593,7 +633,7 @@ def score_listing(listing, number_result=None, home=HOME, today=None):
                                  "pattern in resealed and fake sealed listings (soft flag)" % ships)
 
     # graded without a cert
-    graded, _ = _search(GRADED, low, True)
+    graded, _ = _search(GRADED, low)
     if graded and not L.get("cert") and not CERT.search(text):
         flag("graded", 8, "a graded card with no cert number: ask for it and look it up on the grader's "
                           "site (fake slabs exist) (soft flag)")
@@ -605,7 +645,8 @@ def score_listing(listing, number_result=None, home=HOME, today=None):
         for f in number_result.get("flags", []):
             flag(f["code"], f["weight"], f["reason"])
     elif find_number(title) or L.get("number"):
-        notes.append("collector number not checked against the set: add --set (or run the number command)")
+        notes.append("collector number not checked against the set: %s"
+                     % (down or "add --set (or run the number command)"))
 
     total = sum(f["weight"] for f in flags)
     score = min(100, total)
@@ -648,21 +689,34 @@ def listing_report(res):
     return "\n".join(lines)
 
 
-def market_from_prices(path, item_id):
-    """Latest price_usd for item_id in cards/prices.csv (card-price), or None."""
+def _day(s):
+    """YYYY-MM-DD, also from 12/24/2026, the way Excel saves a CSV's dates."""
+    return re.sub(r"^(\d{1,2})/(\d{1,2})/(\d{4})$",
+                  lambda m: "%s-%02d-%02d" % (m.group(3), int(m.group(1)), int(m.group(2))), s or "")
+
+
+NAMED = ((re.compile(r"\b(?:1st|first)[\s-]?ed", re.I), "1st-edition"), (re.compile(r"\bunlimited\b", re.I), "unlimited"),
+         (re.compile(r"\breverse\b", re.I), "reverse"))      # a printing the title names, as prices.csv writes it
+
+
+def market_from_prices(path, item_id, grade="", title=""):
+    """Latest price_usd in cards/prices.csv (card-price), or None: a graded copy's own grade, else raw prices,
+    of the printing the title names when it has any."""
     if not item_id or not os.path.exists(path):
         return None
-    best = None
-    with open(path, encoding="utf-8", newline="") as fh:
-        for row in csv.DictReader(fh):
-            if row.get("item_id") != item_id or not _f(row.get("price_usd")):
-                continue
-            if best is None or (row.get("date") or "") >= (best.get("date") or ""):
-                best = row
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        rows = [r for r in csv.DictReader(fh) if r.get("item_id") == item_id and _f(r.get("price_usd"))]
+    own = [r for r in rows if grade and grade_of(r.get("variant") or "") == grade]
+    best, raw = None, [r for r in rows if not GRADED_RX.match(r.get("variant") or "")]
+    named = [r for r in raw if any(rx.search(title) and (r.get("variant") or "").lower().startswith(v) for rx, v in NAMED)]
+    for row in own or named or raw:
+        if best is None or _day(row.get("date")) >= _day(best.get("date")):
+            best = row
     if not best:
         return None
-    return {"price": _f(best["price_usd"]), "source": "%s, %s, cards/prices.csv"
-            % (best.get("source") or "card-price", best.get("date") or "?")}
+    return {"price": _f(best["price_usd"]), "raw": not own, "source": "%s%s, %s, cards/prices.csv"
+            % (best.get("source") or "card-price", " for " + best["variant"] if best.get("variant") else "",
+               best.get("date") or "?")}
 
 
 def load_config(data_dir):
@@ -686,19 +740,27 @@ def run_listing(listing, data_dir="cards", offline=False, today=None, now=None):
     cfg = load_config(data_dir)
     home = ((cfg.get("fake") or {}).get("home_country")) or HOME
     number = L.get("number") or find_number(L.get("title"))
-    nres = None
+    nres = down = mk = None
     if number and L.get("set") and not offline:
-        nres = check_number(number, L["set"], L.get("name"), data_dir, now)
-    card_id = ((nres or {}).get("card") or {}).get("id")
+        try:
+            nres = check_number(number, L["set"], L.get("name"), data_dir, now)
+        except NoAnswer as e:           # the price, the words, the payment and the seller still count
+            down = str(e)
+    card = (nres or {}).get("card") or {}
+    grade = grade_of(str(L.get("title") or ""), L.get("cert"))
     if _f(L.get("market")) is None:
-        mk = market_from_prices(os.path.join(data_dir or "cards", "prices.csv"), L.get("item_id") or card_id)
+        mk = market_from_prices(os.path.join(data_dir or "cards", "prices.csv"), L.get("item_id") or card.get("id"),
+                                grade, str(L.get("title") or ""))
+        if not mk and card.get("market"):
+            m = card["market"]
+            mk = {"price": m["price"], "raw": True,
+                  "source": "TCGplayer market %s via TCGdex, %s" % (m["variant"], m["updated"])}
         if mk:
             L["market"], L["market_source"] = mk["price"], mk["source"]
-        elif nres and (nres.get("card") or {}).get("market"):
-            m = nres["card"]["market"]
-            L["market"] = m["price"]
-            L["market_source"] = "TCGplayer market %s via TCGdex, %s" % (m["variant"], m["updated"])
-    res = score_listing(L, nres, home, today)
+    res = score_listing(L, nres, home, today, down)
+    if grade and mk and mk["raw"]:
+        res["notes"].insert(0, "that market price is for a raw copy, and this one is graded: look up recent sales of "
+                               "the same grade and pass --market")
     if nres:
         res["number_check"] = nres
     return res
@@ -775,7 +837,7 @@ def main(argv=None):
                 out = number_report(res["number_check"], show_flags=False) + "\n\n" + out
             print(out)
         return 0
-    except FakeError as e:
+    except (FakeError, OSError) as e:
         print("fakecheck.py: %s" % e, file=sys.stderr)
         return 1
 

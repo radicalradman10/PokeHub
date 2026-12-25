@@ -56,10 +56,14 @@ It writes only the cache. TCGdex is free and needs no key.
 3. **Run the tool** with everything you found. Pass `--set` when the title has
    a collector number, so the number and the name are checked against the
    real set. Market comes from `--market`, `cards/prices.csv`, or the card's
-   TCGplayer market on TCGdex, in that order; compare like with like (raw with
-   raw, a PSA 10 with PSA 10 sales).
-4. **Report** the score, every flag with its reason, and the notes. Then give
-   the next step:
+   TCGplayer market on TCGdex, in that order. It compares like with like: raw
+   with raw, a PSA 10 with PSA 10 prices. For a graded copy with no price for
+   its grade it uses the raw price and says so: look up recent sales of the
+   same grade and pass `--market`. When TCGdex does not answer, the listing is
+   still scored and a note says the number was not checked.
+4. **Report** the score, every flag with its reason, and the notes. "I don't
+   sell fakes or proxies" is a note, not a flag: read that sentence yourself,
+   the tool only looks at the words around it. Then give the next step:
    - **high (50+)**: walk away. If the user still wants it, only with real answers first.
    - **medium (20-49)**: ask the seller for photos of this copy next to a note with today's date and their username, a short video tilting the card under light, the back, and the cert number if it is graded.
    - **low (under 20)**: no strong red flags, which is not a guarantee.

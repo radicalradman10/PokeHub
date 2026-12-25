@@ -32,7 +32,7 @@
   --grid: #e7e7e7; --axis: #c2c2c2; --field: #8f8f8f; --border: rgba(11,11,11,0.10); --hover: rgba(11,11,11,0.035);
   --series: #257de0; --link: #1b64be; --other: #84b9f3;
   --good: #098f1e; --warn: #fbb315; --serious: #f18a59; --critical: #d02f30; --up: #006c10;
-  --good-t: rgba(10,172,35,0.14); --warn-t: rgba(251,179,21,0.22); --serious-t: rgba(241,138,89,0.18); --critical-t: rgba(220,60,61,0.14);
+  --good-t: rgba(10,172,35,0.14); --warn-t: rgba(251,179,21,0.22); --serious-t: rgba(241,138,89,0.18);
   --nav-bg: rgba(249,249,249,0.92); --banner-bg: #fef4dc; --banner-bd: rgba(251,179,21,0.45);
   --pad: 22px;
 }
@@ -126,7 +126,6 @@ svg .spark { fill: none; stroke: var(--series); stroke-width: 1.5; stroke-linejo
 .chip-good { background: var(--good-t); }
 .chip-warn { background: var(--warn-t); }
 .chip-serious { background: var(--serious-t); }
-.chip-critical { background: var(--critical-t); }
 .chip-neutral { background: var(--hover); border: 1px solid var(--border); }
 .tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border); color: var(--ink-2); white-space: nowrap; }
 .tag-grade { background: var(--ink); color: var(--surface); border-color: var(--ink); }
@@ -424,7 +423,7 @@ const D = /*__DATA__*/null;
   const rowOf = new Map(allRows.map(r => [r.item_id, r]));
   // a card's move since the movers' first day, by the rule pokehub.py's movers_section uses
   function moveSince(r) {
-    const base = r.hist.filter(p => p[0] <= M.since).pop(), last = r.hist[r.hist.length - 1];
+    const base = r.hist.filter(p => p[0] >= r.same_since && p[0] <= M.since).pop(), last = r.hist[r.hist.length - 1];
     return base && base[1] && base[0] !== last[0] ? (last[1] - base[1]) / base[1] * 100 : null;
   }
   const stockOpen = s => s.status === "in_stock" || s.status === "preorder";
@@ -437,7 +436,11 @@ const D = /*__DATA__*/null;
   // sell signals first, then what you've held too long, then the rest; the most valuable first in each
   const signalRank = r => r.action === "SELL" ? 0 : r.over_max_hold ? 1 : 2;
   const bySignal = (a, b) => signalRank(a) - signalRank(b) || (b.last || 0) - (a.last || 0);
+  // two printings of a card are two checks: say which one
+  const nameOf = r => r.name + (D.resale.items.some(x => x !== r && x.item_id === r.item_id) ? " (" + (r.grade || r.variant || "printing not named") + ")" : "");
   const held = r => ("held " + plural(r.held_days, "day")).replace(/ /g, "\u00a0");
+  // card-resale's warnings about the price itself (it is old, or for ungraded copies); held() says the other one
+  const doubts = r => (r.warnings || []).filter(w => !w.startsWith("held ")).map(w => w.split(":")[0]);
   const netOf = r => r.net == null ? "" : "net " + money(r.net);     // one copy after fees; empty when that marketplace's fees aren't known
   const afterFees = r => r.net == null ? "" : " · " + netOf(r) + " after " + (RS.marketplace === "tcgplayer" ? "TCGplayer" : "eBay") + " fees";
   // the sell rule needs RS.min_points daily prices; until a card has them, no signal can fire
@@ -457,23 +460,23 @@ const D = /*__DATA__*/null;
 
   // ---------- overview ----------
   // the same window card-resale weekly uses: worth it, and releasing between today and the horizon
-  const buyable = d => d.worth_it && !d.over_max && d.days != null && d.days >= 0 && d.days <= RS.horizon_days;
+  const buyable = d => d.worth_it && !d.over_max && !d.barred && d.days != null && d.days >= 0 && d.days <= RS.horizon_days;
   // act: something you can do now. fyi: worth knowing, nothing to do.
   function attention() {
     const act = [], fyi = [];
-    for (const s of D.stock.items) if (stockOpen(s) && !overMax(s))
+    for (const s of D.stock.items) if (stockOpen(s) && !s.barred && !overMax(s))
       act.push({ kind: "good", title: (s.status === "in_stock" ? "In stock" : "Pre-order open") + " at " + s.store,
         body: s.name + " · " + (s.price == null ? "no price shown" : money(s.price)) + (maxOf(s) != null ? " (your " + ruleOf(s) + " " + money(maxOf(s)) + ")" : ""), href: s.url, link: "Open store page", ext: true });
     for (const d of D.drops.drops) if (buyable(d))
       act.push({ kind: "good", glyph: "★", title: "Worth buying: " + d.name, body: "Releases " + day(d.release) + " · score " + d.score, href: "#drops", link: "See drops" });
     // one row per card: a sell signal also says it was held too long
     for (const r of D.resale.items.filter(r => r.last != null && r.last >= floorUsd && signalRank(r) < 2).sort(bySignal)) act.push(r.action === "SELL"
-      ? { kind: "serious", title: "Sell signal: " + r.name, body: money(r.last) + afterFees(r) + " · " + pct(-(r.fall_pct || 0)) + " from its high of " + money(r.high) + (r.over_max_hold ? " · " + held(r) : ""), href: "#resale", link: "See signal" }
-      : { kind: "warn", title: "Review: " + r.name, body: money(r.last) + afterFees(r) + " · " + held(r) + ", your limit is " + RS.max_hold_days, href: "#resale", link: "See signal" });
+      ? { kind: "serious", title: "Sell signal: " + nameOf(r), body: money(r.last) + afterFees(r) + " · " + pct(-(r.fall_pct || 0)) + " from its high of " + money(r.high) + (r.over_max_hold ? " · " + held(r) : "") + ["", ...doubts(r)].join(" · "), href: "#resale", link: "See signal" }
+      : { kind: "warn", title: "Review: " + nameOf(r), body: money(r.last) + afterFees(r) + " · " + held(r) + ", your limit is " + RS.max_hold_days + ["", ...doubts(r)].join(" · "), href: "#resale", link: "See signal" });
     // a Collectr price only changes with a new export from you: updating prices doesn't touch it
     if (T.stale_rows) act.push({ kind: "warn", title: plural(T.stale_rows, "price") + " over 14 days old",
       body: T.stale_by_source.collectr === T.stale_rows ? "All from Collectr: give Claude a new export" : "Tell Claude “update my card prices”", href: "#collection", link: "See them", filter: "stale" });
-    const om = D.stock.items.filter(s => stockOpen(s) && overMax(s)).sort((a, b) => (a.price - maxOf(a)) - (b.price - maxOf(b)));
+    const om = D.stock.items.filter(s => stockOpen(s) && !s.barred && overMax(s)).sort((a, b) => (a.price - maxOf(a)) - (b.price - maxOf(b)));
     if (om.length) fyi.push({ title: plural(om.length, "page") + " open over your rule", body: "Closest: " + om[0].name + " · " + money(om[0].price) + " at " + om[0].store + ", " + overBy(om[0]), href: "#stock", link: "See stock" });
     if (T.unpriced_rows) fyi.push({ title: plural(T.unpriced_rows, "item") + " without a price", body: money(T.unpriced_cost) + " paid, left out of the totals", href: "#collection", link: "See them", filter: "unpriced" });
     return { act, fyi };
@@ -499,12 +502,12 @@ const D = /*__DATA__*/null;
     const small = (text, title) => el("div", { class: "small", title, text });
     const pulls = T.pulls_rows ? " The other " + money(T.pulls_value) + " is " + plural(T.pulls_units, "pack pull") + ", with no cost recorded." : "";
 
-    const items = D.stock.items, atMax = items.filter(x => stockOpen(x) && x.price != null && !overMax(x)).length;
-    const above = items.filter(x => stockOpen(x) && overMax(x)).length, soldOut = items.filter(x => x.status === "out_of_stock").length;
-    const unknown = items.length - atMax - above - soldOut;
-    const stockParts = [above ? above + " over your rule" : "", soldOut ? soldOut + " sold out" : "", unknown ? unknown + " unknown" : ""].filter(Boolean);
+    const items = D.stock.items, open = items.filter(stockOpen), barred = open.filter(x => x.barred).length;
+    const atMax = open.filter(x => !x.barred && x.price != null && !overMax(x)).length, above = open.filter(x => !x.barred && overMax(x)).length;
+    const soldOut = items.filter(x => x.status === "out_of_stock").length, unknown = items.length - atMax - above - barred - soldOut;
+    const stockParts = [above ? above + " over your rule" : "", barred ? barred + " not allowed" : "", soldOut ? soldOut + " sold out" : "", unknown ? unknown + " unknown" : ""].filter(Boolean);
 
-    const sells = D.resale.items.filter(r => r.action === "SELL" && r.last >= floorUsd).sort(bySignal).map(r => r.name);
+    const sells = D.resale.items.filter(r => r.action === "SELL" && r.last >= floorUsd).sort(bySignal).map(nameOf);
     s.append(el("div", { class: "tiles" },
       tile("#collection", "Binder value", money(T.value),
         weekAgo ? el("div", { title: "What you hold today, at each day's prices" }, deltaNode(now[1] - weekAgo[1], true), el("span", { class: "muted", text: " since " + dayShort(weekAgo[0]) })) : null,
@@ -696,7 +699,7 @@ const D = /*__DATA__*/null;
     }
     let filter = "all", sortKey = "value", dir = -1, q = "", shown = PAGE;
     const search = el("input", { class: "search", type: "search", placeholder: "Search name, set, card id or note", "aria-label": "Search the collection", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
-    const fbar = el("div", { class: "chips", role: "group", "aria-label": "Filter", style: "display:flex;gap:6px;flex-wrap:wrap" });
+    const fbar = el("div", { role: "group", "aria-label": "Filter", style: "display:flex;gap:6px;flex-wrap:wrap" });
     const count = el("span", { class: "count" });
     const btns = {};
     for (const [k, label, fn] of FILTERS) {
@@ -737,10 +740,10 @@ const D = /*__DATA__*/null;
 
   // ---------- stock ----------
   function stockChip(s) {
-    const om = overMax(s);
+    const no = s.barred || (overMax(s) ? overBy(s) : "");      // why you wouldn't buy it there
     switch (s.status) {
-      case "in_stock": return om ? chip("neutral", "In stock · " + overBy(s)) : chip("good", "In stock");
-      case "preorder": return om ? chip("neutral", "Pre-order · " + overBy(s)) : chip("good", "Pre-order open");
+      case "in_stock": return no ? chip("neutral", "In stock · " + no) : chip("good", "In stock");
+      case "preorder": return no ? chip("neutral", "Pre-order · " + no) : chip("good", "Pre-order open");
       case "backorder": return chip("warn", "Backorder");
       case "out_of_stock": return chip("neutral", "Sold out", "✕");
       case "not_checked": return chip("neutral", "Not checked yet", "•");
@@ -750,7 +753,7 @@ const D = /*__DATA__*/null;
   // card-stock's note in plain words when it couldn't tell; its own text is in the tooltip
   const WHY_UNKNOWN = [[/CERTIFICATE_VERIFY/, "secure connection failed"], [/^no answer|did not answer/, "store didn't answer"], [/robot|refused|blocked/, "store blocks checks"], [/^HTTP 4(04|10)/, "page not found"], [/^HTTP/, "store error"], [/no schema/, "page doesn't say"]];
   const stockNote = s => (s.status === "unknown" && WHY_UNKNOWN.find(w => w[0].test(s.note)) || [0, s.note])[1];
-  const stockRank = s => stockOpen(s) ? (overMax(s) ? 1 : 0) : { backorder: 2, out_of_stock: 4 }[s.status] || 3;
+  const stockRank = s => stockOpen(s) ? (s.barred || overMax(s) ? 1 : 0) : { backorder: 2, out_of_stock: 4 }[s.status] || 3;
   function stock() {
     const groups = new Map();                                  // one block per product, the best offer first
     for (const s of D.stock.items.slice().sort((a, b) => stockRank(a) - stockRank(b) || (a.price || 1e9) - (b.price || 1e9))) {
@@ -778,7 +781,7 @@ const D = /*__DATA__*/null;
   function drops() {
     const bar = RS.worth_it_score;
     const status = d => d.days != null && d.days < 0 ? null
-      : d.over_max ? chip("neutral", "Over your rule") : buyable(d) ? chip("good", "Worth it", "★") : null;
+      : d.barred ? chip("neutral", "Blocked") : d.over_max ? chip("neutral", "Over your rule") : buyable(d) ? chip("good", "Worth it", "★") : null;
     const source = d => {                                      // the site it comes from, as the link
       const host = /^https?:\/\/(?:www\.)?([^\/?#]+)/i.exec(d.source || "");
       return host && el("a", { href: d.source, target: "_blank", rel: "noopener noreferrer", text: host[1] + "\u00a0↗" });
@@ -837,11 +840,11 @@ const D = /*__DATA__*/null;
         const row = rowOf.get(r.item_id);
         return el("tr", null,
           el("td", null, el("div", { class: "cardcell" }, thumb(r.img), el("div", null, el("div", { class: "nm", text: r.name }),
-            el("div", { class: "meta", text: [r.grade, row && row.set || r.item_id, r.qty > 1 ? "×" + INT.format(r.qty) : ""].filter(Boolean).join(" · ") }),
+            el("div", { class: "meta", text: [row && row.set || r.item_id, r.grade || r.variant, r.qty > 1 ? "×" + INT.format(r.qty) : ""].filter(Boolean).join(" · ") }),
             el("div", { class: "meta fold-md" }, "high " + money(r.high) + (r.cost ? " · floor " + money(r.floor) : "")),
             el("div", { class: "meta fold-sm" }, blockedByFloor(r) ? "sells " : "sells at ", sellsAt(r))))),
           el("td", { title: (r.reasons || [])[0] || null }, r.action === "SELL" ? chip("serious", "Sell signal") : r.over_max_hold ? chip("warn", "Review") : chip("neutral", "Hold"),
-            el("div", { class: "meta", text: why(r) })),
+            el("div", { class: "meta", text: why(r) }), doubts(r).map(w => el("div", { class: "meta", text: w }))),
           el("td", { class: "num" }, el("div", { class: "nm", text: money(r.last) }), signalRank(r) < 2 ? el("div", { class: "meta nowrap", title: "One copy, after fees and before postage", text: netOf(r) }) : null), el("td", { class: "num c-md", text: money(r.high) }), el("td", { class: "num c-sm" }, sellsAt(r)),
           el("td", { class: "num nowrap c-md" }, r.cost ? money(r.floor) : pullMark()), el("td", { class: "num c-sm" }, r.gain_pct == null ? pullMark() : deltaNode(r.gain_pct)));
       }));
@@ -864,6 +867,7 @@ const D = /*__DATA__*/null;
       el("div", { class: "small muted", text: money(b.spent_this_month) + " spent · tax included" + (b.reserve ? " · keep back " + money(b.reserve) : "") }));
     left.append(el("h3", { style: "margin:18px 0 8px", text: "To date" }), b.rows ? kv([["Bought", money(b.bought)], ["Sales", money(b.sales)], ["Fees", money(b.fees)], ["Shipping", money(b.shipping)],
       ["Profit on what sold", deltaNode(b.profit_on_sold, true)], ["Net cash", deltaNode(b.net_cash, true)]]) : el("p", { class: "muted", style: "margin:0", text: "Nothing bought or sold yet." }));
+    if (b.no_cost.length) left.append(el("p", { class: "note", style: "margin:12px 0 0", text: "No cost on record for " + b.no_cost.join(", ") + ", so it counts as $0." }));
     const change = () => el("a", { class: "meta", href: "#" + SET_ID, text: "Change →" });
     // only the types whose rule differs from "everything else" are named
     const mp = r.max_price_by_type || {}, prices = SET_GROUPS[0].fields.map(([path, , label]) => [label, mp[path.split(".").pop()]])
@@ -871,8 +875,8 @@ const D = /*__DATA__*/null;
     const priceCard = el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: "Price rules" }), change()), kv(prices), el("p", { class: "note", style: "margin:12px 0 0", text: "each, before tax" }));
     const rules = el("div", { class: "card" }, el("div", { class: "chead" }, el("h3", { text: "Other rules" }), change()),
       kv([["Most of one product", r.max_qty_per_product + " a month"], ["Keep back", money(r.reserve)], ["Sales tax", r.sales_tax_pct + "%"],
-        ["Pre-orders", r.allow_preorders ? "allowed" : "not allowed"], ["Blocked", (r.blocked || []).length ? r.blocked.join(", ") : "nothing"]]));
-    const s = section("budget", "Budget", el("span", null, "card-budget checks every buy against your rules, and only you change them (in Settings). Spent is buys minus refunds, tax included. “To date” comes from cards/ledger.csv: cards you still hold count as neither profit nor loss. Buys through card-snipe and sales through card-resale are logged for you."),
+        ["Pre-orders", r.allow_preorders ? "allowed" : "not allowed"], ["Blocked", [].concat(r.blocked || []).join(", ") || "nothing"]]));
+    const s = section("budget", "Budget", el("span", null, "card-budget checks every buy against your rules, and only you change them (in Settings). Spent is buys minus refunds, tax included. “To date” comes from cards/ledger.csv: cards you still hold count as neither profit nor loss, and a sold card with no buy there takes its cost from your collection. Buys through card-snipe and sales through card-resale are logged for you."),
       el("div", { class: "grid3" }, left, priceCard, rules));
     if (b.recent && b.recent.length) {
       const t = el("table", { class: "tbl" }, el("thead", null, el("tr", null, [["Date"], ["Type"], ["Item"], ["Qty", "c-sm", true], ["Amount", null, true], ["Store", "c-sm"]].map(([h, c, n]) => cls(el("th", { class: n ? "num" : null, text: h }), c)))),
@@ -899,7 +903,7 @@ const D = /*__DATA__*/null;
   // shows the same values and changes nothing.
   // A field is [path, kind, label, before, after, tooltip]; the kinds and their ranges are pokehub.py's SETTINGS_FIELDS.
   const SET_GROUPS = [
-    { title: "Price rules", unit: "each, before tax", wide: true, f3: true, fields: [
+    { title: "Price rules", unit: "each, before tax", f3: true, fields: [
       ["budget.max_price_by_type.booster-box", "price", "Booster box", "$", "", "Most you'll pay for one booster box. Over it, it isn't bought."],
       ["budget.max_price_by_type.etb", "price", "ETB", "$", "", "Most you'll pay for one Elite Trainer Box. Over it, it isn't bought."],
       ["budget.max_price_by_type.bundle", "price", "Bundle", "$", "", "Most you'll pay for one booster bundle. Over it, it isn't bought."],
@@ -964,7 +968,7 @@ const D = /*__DATA__*/null;
     return [null, "unknown setting"];
   }
   const sameVal = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
-  const showVal = (kind, v) => v == null ? "" : kind === "list" ? v.join("\n") : String(v);
+  const showVal = (kind, v) => v == null ? "" : Array.isArray(v) ? v.join("\n") : String(v);
 
   function settingsSec() {
     const S = D.settings;
@@ -987,10 +991,10 @@ const D = /*__DATA__*/null;
       apply();
     }
     function errNode(id) { return el("div", { class: "ferr", id: id + "-err", hidden: true }); }
-    function textBox(k, id, pre, post, label) {
+    function textBox(k, id, pre, post) {
       const kind = KIND[k], isList = kind === "list";
       const input = el(isList ? "textarea" : "input", { id, autocomplete: "off", spellcheck: "false", "aria-describedby": id + "-err",
-        type: isList ? null : "text", rows: isList ? 2 : null, placeholder: isList ? "One name or item id per line" : null, "aria-label": label || null,
+        type: isList ? null : "text", rows: isList ? 2 : null, placeholder: isList ? "One name or item id per line" : null,
         inputmode: isList ? null : (kind === "count" || kind === "count0" || kind === "score") ? "numeric" : "decimal" });
       input.value = showVal(kind, cur[k]);
       input.addEventListener("input", () => {
@@ -1130,7 +1134,15 @@ const D = /*__DATA__*/null;
     return s;
   }
 
-  app.append(overview(), collection(), stock(), drops(), resaleSec(), budgetSec(), settingsSec(), help());
+  // each tab on its own: one bad value in cards/ must not blank the others
+  for (const [id, title, make] of [["overview", "Overview", overview], ["collection", "Collection", collection], ["stock", "Stock", stock], ["drops", "Drops", drops],
+    ["resale", "Sell signals", resaleSec], ["budget", "Budget", budgetSec], [SET_ID, "Settings", settingsSec], ["help", "How it works", help]]) {
+    let tab;
+    try { tab = make(); } catch (e) {
+      tab = section(id, title, null, el("div", { class: "card", role: "alert", text: "PokeHub couldn't show this tab: a value in your cards folder isn't in the form it expects. Ask Claude to fix it (" + e.message + ")." }));
+    }
+    app.append(tab);
+  }
 
   // ---------- tabs: one section at a time; the address (#stock) says which, so links and Back work ----------
   const tabs = [...app.querySelectorAll("section.tab")];

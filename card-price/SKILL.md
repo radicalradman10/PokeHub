@@ -37,7 +37,7 @@ Every command takes `--dir` (default `cards`), `--today YYYY-MM-DD` and `--json`
 
 | file | what |
 | --- | --- |
-| `cards/prices.csv` | `date,item_id,name,kind,variant,source,price_usd,price_eur`, one row per item per day per source |
+| `cards/prices.csv` | `date,item_id,name,kind,variant,source,price_usd,price_eur`, one row per printing per day per source |
 | `cards/collection.csv` | the cards to track (`/card-collect` keeps it; sold ones are skipped) |
 | `cards/watchlist.txt` | more card ids, one per line, an optional variant after it, `#` for notes |
 | `cards/cache/tcgdex/` | TCGdex card responses (reused for 6 hours by `update`, 24 by `show`) |
@@ -64,9 +64,10 @@ Card ids come from `/card-rarity` or `https://api.tcgdex.net/v2/en/cards?name=um
 
 1. **Daily: `update`.** For each card it takes the TCGplayer market price of the holofoil print
    if there is one, else normal, else reverse holo (a variant named in the collection or the
-   watchlist wins), plus the Cardmarket trend in euros for the same print. A card that already has
-   today's row is skipped, so running it twice adds nothing. If TCGdex answers 429 or 403 it stops,
-   keeps the rows it already has, and says so.
+   watchlist wins, and each printing you hold gets its own row), plus the Cardmarket trend in euros
+   for the same print. A printing that already has today's row is skipped, so running it twice adds
+   nothing. A card that fails is listed as FAILED and skipped. If TCGdex answers 429 or 403, or three
+   cards in a row fail, it stops, keeps the rows it already has, and says so.
 2. **Sealed product: `add`.** No free API prices sealed boxes. Read sold listings in the user's
    browser (Claude in Chrome): eBay sold listings or TCGplayer's sales history for that exact
    product, in English, sealed. Use three or more recent sales, leave out lots and damaged boxes,
@@ -74,11 +75,13 @@ Card ids come from `/card-rarity` or `https://api.tcgdex.net/v2/en/cards?name=um
    Several rows on one day are averaged into one point.
 3. **`show ITEM`.** The rows, a sparkline, first, last, high, low and how far it sits under its
    high. With under 7 days of history it also prints Cardmarket's own 1-, 7- and 30-day averages
-   from TCGdex as a quick trend.
+   from TCGdex as a quick trend. A card with prices for two printings is followed in the one with
+   the most prices; `--variant reverse-holofoil` picks another (`chart` takes it too).
 4. **`chart ITEM --svg file.svg`.** A plain line chart with dollar and date labels. Needs two
    days or more.
-5. **`movers --days 7`.** The biggest percent changes: the latest price against the last price on
-   or before seven days ago. Items without a price that old are listed separately.
+5. **`movers --days 7`.** The biggest percent changes, each printing on its own: the latest price
+   against the last price on or before seven days ago. Items without a price that old are listed
+   separately.
 
 ## Worked example (real output, 2 December 2026)
 

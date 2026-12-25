@@ -90,6 +90,10 @@ that just came in stock or opened for pre-order, and whether it is within
 their price rule. Only a page within the rule is worth buying. Then hand over
 to `/card-snipe` for anything they want to buy.
 
+Only the product the page is about counts, not the related ones under it, and a
+price that is not in US dollars is left out. `check` also drops the saved answers
+of pages that are no longer in `cards/watch.json`.
+
 ## Step 3: unknown and blocked pages, in the user's own browser
 
 A store that blocks scripts, or builds its page with JavaScript, gets
@@ -110,8 +114,9 @@ If the page in the browser shows a CAPTCHA, leave it to the user.
 `check` refuses to fetch a page again within `stores.min_minutes_between_checks`
 (5 minutes in the example config) unless you pass `--force`, waits 2 seconds
 between requests, and stops asking a store for the rest of the run after a
-403, a 429, a robot check or no answer. A page whose last result was blocked is
-skipped for `stores.blocked_cooldown_hours` (default 6) unless you pass `--force`. For a schedule, run `check` every
+403, a 429, a robot check (whatever code it comes with) or no answer. After a
+refusal none of that store's pages are asked for `stores.blocked_cooldown_hours`
+(default 6) unless you pass `--force`. For a schedule, run `check` every
 `stores.check_every_minutes` (10 by default) from a scheduled task, on a
 short list of pages. Store terms of use vary and some forbid automated
 access: read them, keep the list short and the interval sane, and use the

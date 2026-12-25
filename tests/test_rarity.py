@@ -236,5 +236,31 @@ class AuditFixes2(Base):
         self.assertNotIn("Traceback", err)
 
 
+class StuckCache(Base):
+    def test_a_cache_that_cannot_be_saved_does_not_stop_the_scan(self):
+        path = os.path.join(self.cache, "tcgdex", "en_sets_sv08.5.json")
+        os.makedirs(path)                                                # like a file OneDrive holds: it can't be opened
+        self.assertEqual(chase.fetch_json(chase.set_url("sv08.5"), self.cache)["id"], "sv08.5")
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["en_sets_sv08.5.json"])
+
+
+class HeldCache(Base):
+    def test_a_cache_file_another_program_holds_is_a_miss(self):
+        import unittest.mock
+        cache = os.path.join(self.dir, "cache")
+        url = chase.set_url("sv08.5")
+        self.assertEqual(chase.fetch_json(url, cache)["id"], "sv08.5")
+        real = open
+
+        def held(path, mode="r", *a, **k):
+            if str(path).startswith(cache) and mode == "rb":
+                raise PermissionError("in use")
+            return real(path, mode, *a, **k)
+        del self.calls[:]
+        with unittest.mock.patch("builtins.open", held):
+            self.assertEqual(chase.fetch_json(url, cache)["id"], "sv08.5")
+        self.assertEqual(len(self.calls), 1)                             # asked again instead of stopping
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -80,14 +80,14 @@ python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "..." --item-id sealed/... 
 | --- | --- |
 | monthly limit | what this month already spent (buys minus refunds) plus this total is over `monthly_limit` |
 | reserve | the buy would leave less than `reserve` of the month's limit |
-| price rule | the price of one unit, before tax, is over its type's rule in `max_price_by_type`, else over `per_item_max`. The type is `--product`, else the item id (`sealed/...-etb`), else the name ("Elite Trainer Box", "Ultra-Premium Collection" or "UPC", "Super-Premium Collection", "Poster Collection", "Tech Sticker Collection", "Mini Tin", "Booster Box", "Bundle", "Blister", "Tin"). card-scout's broader `collection` and `tin` are narrowed by the name, so its "Mini Tin" uses the mini tin rule |
+| price rule | the price of one unit, before tax, is over its type's rule in `max_price_by_type`, else over `per_item_max`. The type is `--product`, else the item id (`sealed/...-etb`), else the name ("Elite Trainer Box" or "ETB", "Ultra-Premium Collection" or "UPC", "Super-Premium Collection", "Poster Collection", "Tech Sticker Collection", "Mini Tin", "Booster Box", "Bundle", "Blister", "Tin"). card-scout's broader `collection` and `tin` are narrowed by the name, so its "Mini Tin" uses the mini tin rule |
 | quantity | this quantity plus the same product bought this month is over `max_qty_per_product` |
 | pre-order | it is a pre-order and `allow_preorders` is false |
 | blocked | the item id or name is on the `blocked` list |
 | format | no name, a quantity under 1, or a price that is not a positive number |
 
-The month is the calendar month of `--today` (card-snipe passes the release
-day, the day the money moves). Shipping can be added with `--shipping`, and a
+The month is the calendar month of `--today` (card-snipe passes the day
+the money moves: the release day, or today for a pre-order). Shipping can be added with `--shipping`, and a
 known checkout total with `--total` replaces the tax estimate.
 
 Tell the user the result in plain words. For a BLOCK give the reason and the

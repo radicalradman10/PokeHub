@@ -31,6 +31,10 @@ python3 "${CLAUDE_SKILL_DIR}/resale.py" posted sv08.5-161         # after the us
 python3 "${CLAUDE_SKILL_DIR}/resale.py" sold sv08.5-161 --price 1077.81 --order-ref N [--fees 143.21]
 ```
 
+When the user holds two kinds of one card (two printings, or a raw and a
+graded copy), `list` and `sold` ask which one: `--variant` and `--grade`
+(`--grade raw` for the ungraded copy).
+
 Every command takes `--dir` (default `cards`), `--json` and `--today YYYY-MM-DD`.
 
 ## What it reads and writes
@@ -54,15 +58,18 @@ It needs `../card-budget/budget.py` (folders side by side). If it is missing,
 **Weekly.** Drops with `worth_it` true that release between today and
 today + `scout.horizon_days` (90). Quantity starts at
 `budget.max_qty_per_product` (2), or the drop's `limit_per_customer` if lower,
-and steps down until card-budget's `check_purchase` passes for the month of
-the release, counting every open order (proposed, ready, confirmed) as spent.
+and steps down until card-budget's `check_purchase` passes for the month the
+money is spent (the release; this month for a pre-order), counting every open
+order (proposed, ready, confirmed) as spent.
 A drop that already has an order is never proposed twice. Drops under the bar
 are listed as WATCHING with their score. A drop priced over your price rule
 for its type (`budget.max_price_by_type`) is never proposed: it is listed
 with the reason instead.
 
 **Peak (the trailing rule).** From `cards/prices.csv`, one source (the one
-with the most points) and only prices since you bought it:
+with the most points) and only prices since you bought it. Each printing and
+grade you hold is checked on its own cost and prices; another printing's
+prices count only when yours has none:
 
 - SELL when the latest price is at least cost x (1 + `min_gain_pct`/100)
   (default +30%), AND it has fallen at least `trail_pct` (default 8%) from its
@@ -109,7 +116,10 @@ A scheduled run has nobody to say yes, so it only proposes and reports.
    browser and stops at the last button: the user presses it, or types yes
    for this exact listing (item, price, marketplace). Then `posted ITEM`.
 5. When it sells: `sold ITEM --price P --order-ref N` (use `--fees` with the
-   real invoice when known), then /card-ship: `ship.py log`.
+   real invoice when known), then /card-ship with the `ship.py log` command it
+   prints. If it says a file is in use, nothing was recorded: ask the user to
+   close it (Excel, usually), then run `sold` again. An order number counts
+   once per item: running `sold` again for the same sale changes nothing.
 
 ## Example
 
@@ -128,14 +138,14 @@ WATCHING (upcoming, scored under your 75-point bar by card-scout)
   Wonderful Waters Mini Tin (5 designs), releases 2027-01-29: score 0, not confirmed
 
 SELL NOW (the trailing rule fired)
-  sv08.5-161 Umbreon ex: $1,077.81 on 2026-12-02, high $1,214.50 on 2026-10-20, down 11.3%; cost $760, +41.8%
+  sv08.5-161 Umbreon ex (holofoil): $1,077.81 on 2026-12-02, high $1,214.50 on 2026-10-20, down 11.3%; cost $760, +41.8%
      next: resale.py fees --price 1077.81, then resale.py list sv08.5-161
 HOLD
   ... (Eevee ex and Mega Rayquaza ex: only 1 price point each, the rule needs 4)
   sealed/delta-reign-etb Delta Reign Elite Trainer Box: $77.52 on 2026-12-02 (+43.6%), high so far $77.52, trigger $71.32, floor $70.19
      high so far $77.52 (2026-12-02); it sells if the price falls to $71.32 (8% under the high)
 CHECK
-  sv08.5-167: held 645 days, past your 365-day max_hold_days: review it (sell, or keep it and say why)
+  sv08.5-167 Eevee ex (holofoil): held 645 days, past your 365-day max_hold_days: review it (sell, or keep it and say why)
 ```
 
 The same run with the test drops file, where two scores are set by hand,

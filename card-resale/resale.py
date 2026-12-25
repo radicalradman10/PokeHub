@@ -13,6 +13,7 @@ sells anything by itself: you say yes, and you press the last button.
     python3 resale.py list sv08.5-161 [--price 1077.81] [--market ebay] [--condition "Near mint or better"]
     python3 resale.py posted sv08.5-161 [--url URL]
     python3 resale.py sold sv08.5-161 --price 1077.81 --order-ref 27-14052-88731 [--fees 143.21]
+    list and sold take --variant and --grade ("raw" for ungraded) when you hold two kinds of a card
     add --dir DIR (data folder, default cards), --json, --today YYYY-MM-DD
 
 weekly
@@ -20,11 +21,13 @@ weekly
             today and today + scout.horizon_days (default 90)
   size      qty = budget.max_qty_per_product (default 2), or the drop's
             limit_per_customer if lower; stepped down until card-budget's
-            check_purchase passes, checked for the month of the release with
-            every open order (proposed, ready, confirmed) counted as spent
+            check_purchase passes, checked for the month the money is spent
+            (the release; today for a pre-order) with every open order
+            (proposed, ready, confirmed) counted as spent
   write     PROPOSED orders (from card-resale) into cards/orders.json, never a
             second order for a drop that already has one
-  hold/sell every held or listed item in cards/collection.csv through peak
+  hold/sell every held or listed item in cards/collection.csv through peak,
+            each printing and grade of a card on its own cost and prices
 
 peak (the resale section of cards/config.json)
   history   cards/prices.csv USD prices for the item since you bought it, one
@@ -117,10 +120,12 @@ def num(s, default=0.0):
 
 
 def parse_date(s, what="date"):
-    try:
-        return datetime.datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
-    except ValueError:
-        raise ResaleError("%s must be YYYY-MM-DD, got %r" % (what, s))
+    for form in ("%Y-%m-%d", "%m/%d/%Y"):       # Excel saves a CSV's dates as 12/24/2026
+        try:
+            return datetime.datetime.strptime(str(s)[:10], form).date()
+        except ValueError:
+            pass
+    raise ResaleError("%s must be YYYY-MM-DD, got %r" % (what, s))
 
 
 def today_of(s):
@@ -141,18 +146,11 @@ def read_json(path, default=None):
         raise ResaleError("%s is not valid JSON: %s" % (path, e))
 
 
-def write_json(path, doc):
-    d = os.path.dirname(path)
-    if d:
-        os.makedirs(d, exist_ok=True)
-    tmp = path + ".%d.tmp" % os.getpid()
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2, ensure_ascii=False)
-        fh.write("\n")
-    for i in range(5):  # Windows: PermissionError while another process has the target open
+def replace_file(tmp, path):
+    """os.replace, tried for a second: on Windows it fails while another program has the file open."""
+    for i in range(5):
         try:
-            os.replace(tmp, path)
-            break
+            return os.replace(tmp, path)
         except PermissionError:
             if i == 4:
                 try:
@@ -163,14 +161,29 @@ def write_json(path, doc):
             time.sleep(0.2)
 
 
+def write_json(path, doc):
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = path + ".%d.tmp" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    replace_file(tmp, path)
+
+
 def read_csv(path):
     if not os.path.exists(path):
         return []
     with open(path, newline="", encoding="utf-8-sig") as fh:
-        return [dict(r) for r in csv.DictReader(fh)]
+        rows = [dict(r) for r in csv.DictReader(fh)]
+    if rows and "item_id" not in rows[0]:        # read as it is, the next save would wipe every row
+        raise ResaleError("%s: the first line must hold the column names (item_id, ...); undo your last edit" % path)
+    return rows
 
 
 def write_csv(path, rows, fields):
+    fields = fields + [k for k in (rows[0] if rows else {}) if k is not None and k not in fields]  # your own columns stay
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
@@ -180,18 +193,7 @@ def write_csv(path, rows, fields):
         w.writeheader()
         for r in rows:
             w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in fields})
-    for i in range(5):  # Windows: PermissionError while another process has the target open
-        try:
-            os.replace(tmp, path)
-            break
-        except PermissionError:
-            if i == 4:
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
-                raise
-            time.sleep(0.2)
+    replace_file(tmp, path)
 
 
 def load_module(path, name):
@@ -249,7 +251,7 @@ def read_prices(path):
             d = parse_date(r.get("date"))
         except ResaleError:
             continue
-        rows.append({"date": d, "item_id": r.get("item_id", ""), "variant": r.get("variant", ""),
+        rows.append({"date": d, "item_id": r.get("item_id", ""), "variant": (r.get("variant") or "").strip(),
                      "source": r.get("source", ""), "price": p, "name": r.get("name", "")})
     return rows
 
@@ -267,19 +269,21 @@ def _pick_source(rows):
 GRADED_RX = re.compile(r"^(PSA|BGS|CGC|SGC|TAG|ACE|BECKETT)\b", re.I)  # same as card-collect/binder.py
 
 
-def history(prices, item_id, grade="", source=None):
+def printing_rows(rows, grade="", variant=""):
+    """(the prices that count for one copy, raw_for_graded): a graded copy's own grade, else raw prices; of
+    those its own printing's, another printing's only when there are none. The same in binder.py and resale.py."""
+    g = [r for r in rows if grade and r["variant"].lower() == grade.strip().lower()]
+    if g:
+        return g, False
+    rows = [r for r in rows if not GRADED_RX.match(r["variant"])]
+    own = [r for r in rows if variant and r["variant"].lower() == variant.strip().lower()]
+    return own or rows, bool(grade and rows)
+
+
+def history(prices, item_id, grade="", source=None, variant=""):
     """(source, [(date, price)], raw_for_graded): one source, one price per day (that day's rows
-    averaged, as card-price does), oldest first. With no grade, graded variant rows are left out."""
-    rows = [r for r in prices if r["item_id"] == item_id]
-    raw_for_graded = False
-    if grade:
-        graded = [r for r in rows if r["variant"].strip().lower() == grade.strip().lower()]
-        if graded:
-            rows = graded
-        else:
-            raw_for_graded = bool(rows)
-    else:
-        rows = [r for r in rows if not GRADED_RX.match(r["variant"])]
+    averaged, as card-price does), oldest first, for one printing or grade (printing_rows)."""
+    rows, raw_for_graded = printing_rows([r for r in prices if r["item_id"] == item_id], grade, variant)
     src = source or _pick_source(rows)
     by_day = {}
     for r in rows:
@@ -377,9 +381,31 @@ def _n(x):
     return str(int(x)) if x == int(x) else ("%.2f" % x).rstrip("0").rstrip(".")
 
 
-def holding(collection, item_id):
-    """The held/listed/incoming rows for one item: qty, average cost, first bought_on, grade, name."""
-    rows = [r for r in collection if r.get("item_id") == item_id and r.get("status", "held") != "sold"]
+def _printing(r):
+    """(printing, grade) of a collection row: copies that share both have the same price."""
+    return (r.get("variant") or "").strip().lower(), (r.get("grade") or "").strip().lower()
+
+
+def printings_held(collection, item_id):
+    return list(dict.fromkeys(_printing(r) for r in collection
+                              if r.get("item_id") == item_id and r.get("status", "held") != "sold"))
+
+
+def which_copy(collection, item_id, variant=None, grade=None):
+    """The _printing that --variant and --grade name; they are needed only when you hold two kinds of a card."""
+    held = printings_held(collection, item_id)
+    fit = [p for p in held if (variant is None or p[0] == variant.strip().lower())
+           and (grade is None or (p[1] or "raw") == (grade.strip().lower() or "raw"))]
+    if held and len(fit) != 1:
+        raise ResaleError("you hold %s of %s: say which copy with --variant and --grade (raw for ungraded)"
+                          % (" and ".join("%s, %s" % (p[0] or "no printing", p[1] or "raw") for p in held), item_id))
+    return fit[0] if fit else None
+
+
+def holding(collection, item_id, printing=None):
+    """The held/listed/incoming rows for one item (one _printing of it): qty, average cost, first bought_on, grade, name."""
+    rows = [r for r in collection if r.get("item_id") == item_id and r.get("status", "held") != "sold"
+            and printing in (None, _printing(r))]
     if not rows:
         return None
     qty = sum(num(r.get("qty"), 1) for r in rows)
@@ -397,22 +423,29 @@ def holding(collection, item_id):
             "status": ",".join(sorted(set(r.get("status", "held") for r in rows))), "rows": rows}
 
 
-def peak_item(collection, prices, item_id, s, today, source=None):
-    h = holding(collection, item_id)
+def peak_item(collection, prices, item_id, s, today, source=None, printing=None):
+    h = holding(collection, item_id, printing)
     if not h:
         raise ResaleError("%s is not in cards/collection.csv as held (add it with /card-collect)" % item_id)
-    src, pts, raw = history(prices, item_id, h["grade"], source)
+    src, pts, raw = history(prices, item_id, h["grade"], source, h["variant"])
     res = peak_check(pts, h["cost"], s, today, h["bought_on"])
     res.update({"item_id": item_id, "name": h["name"], "qty": h["qty"], "status": h["status"], "source": src,
-                "bought_on": h["bought_on"].isoformat() if h["bought_on"] else None, "grade": h["grade"]})
+                "bought_on": h["bought_on"].isoformat() if h["bought_on"] else None, "variant": h["variant"],
+                "grade": h["grade"]})
     if raw:
         res["warnings"].append("graded %s, but these prices are for ungraded copies: add graded sold prices "
                                "(variant \"%s\") with /card-price" % (h["grade"], h["grade"]))
     return res
 
 
+def _who(res):
+    """'sv08.5-161 Umbreon ex (holofoil)': two printings of a card are two checks, so each says which it is."""
+    which = ", ".join(x for x in (res["variant"], res["grade"]) if x)
+    return "%s %s%s" % (res["item_id"], res["name"], " (%s)" % which if which else "")
+
+
 def peak_report(res):
-    lines = ["%s  %s %s" % (res["action"], res["item_id"], res["name"])]
+    lines = ["%s  %s" % (res["action"], _who(res))]
     if res["last"] is not None:
         lines.append("  latest %s on %s (%s), high since you bought it %s on %s"
                      % (money(res["last"]), res["last_date"], res["source"], money(res["high"]), res["high_date"]))
@@ -509,14 +542,16 @@ def fees_report(res, other=None, cost=None):
 # ---------- the weekly run ----------
 
 def where_to_buy(drop, watch, stock):
-    """(store, url, price, preorder) for a drop, from card-stock's results, else the watch list, else MSRP."""
+    """(store, url, price, preorder) for a drop: card-stock's results for the pages you watch, else the watch list,
+    else MSRP."""
     msrp = num(drop.get("msrp"))
-    res = [r for r in (stock or {}).get("results", []) if r.get("drop_id") == drop.get("id")
+    items = [w for w in (watch or {}).get("items", []) if w.get("drop_id") == drop.get("id")]
+    urls = [w.get("url") for w in items]
+    res = [r for r in (stock or {}).get("results", []) if r.get("url") in urls
            and r.get("status") in ("in_stock", "preorder") and num(r.get("price")) > 0]
     if res:
         best = sorted(res, key=lambda r: num(r.get("price")))[0]
         return best.get("store", ""), best.get("url", ""), num(best.get("price")), best.get("status") == "preorder"
-    items = [w for w in (watch or {}).get("items", []) if w.get("drop_id") == drop.get("id")]
     if items:
         return items[0].get("store", ""), items[0].get("url", ""), msrp, False
     return "", "", msrp, False
@@ -541,13 +576,15 @@ def _next_id(orders, release):
     return prefix + str(n + 1)
 
 
-def _pending_rows(orders, tax_pct):
+def _pending_rows(orders, tax_pct, today):
+    """Open orders as buys on their budget_day; one that is still open is not paid before today."""
     rows = []
     for o in orders:
         if o.get("status") not in OPEN_ORDER:
             continue
         qty, each = num(o.get("qty"), 1), num(o.get("price_each"))
-        rows.append({"date": str(o.get("release_at", ""))[:10], "type": "buy", "item_id": o.get("item_id", ""),
+        rows.append({"date": max(str(o.get("budget_day") or o.get("release_at") or "")[:10], today.isoformat()),
+                     "type": "buy", "item_id": o.get("item_id", ""),
                      "name": o.get("name", ""), "qty": qty, "unit_price": each,
                      "amount": round(qty * each * (1 + tax_pct / 100.0), 2), "store": o.get("store", ""),
                      "note": "open order %s (%s)" % (o.get("id", ""), o.get("status"))})
@@ -561,7 +598,7 @@ def plan_drops(drops_doc, orders, ledger, watch, stock, cfg, s, budget, today):
     have = {}
     for o in orders:
         have.setdefault(o.get("drop_id"), o)
-    pending = _pending_rows(orders, s["sales_tax_pct"])
+    pending = _pending_rows(orders, s["sales_tax_pct"], today)
     new, blocked, already, skipped, watching = [], [], [], [], []
     taken = list(orders)
     for d in sorted(drops, key=lambda x: (x.get("release", ""), x.get("name", ""))):
@@ -587,11 +624,12 @@ def plan_drops(drops_doc, orders, ledger, watch, stock, cfg, s, budget, today):
         limit = int(num((d.get("signals") or {}).get("limit_per_customer"), 0))
         if limit > 0:
             cap = min(cap, limit)
+        day = (today if preorder else rel).isoformat()          # a pre-order is charged the day you place it
         verdict, res, qty = None, None, 0
         for q in range(max(cap, 1), 0, -1):
             item = {"name": d.get("name", ""), "item_id": "sealed/" + d.get("id", ""), "qty": q,
                     "price_each": price, "store": store, "preorder": bool(preorder), "product": d.get("product") or ""}
-            res = budget.check_purchase(cfg, list(ledger) + pending, item, rel.isoformat())
+            res = budget.check_purchase(cfg, list(ledger) + pending, item, day)
             verdict, qty = res.get("verdict"), q
             if verdict == "PASS":
                 break
@@ -600,13 +638,14 @@ def plan_drops(drops_doc, orders, ledger, watch, stock, cfg, s, budget, today):
             continue
         order = {"id": _next_id(taken, d.get("release")), "drop_id": d.get("id"), "item_id": "sealed/" + d.get("id"),
                  "name": d.get("name", ""), "product": d.get("product") or "", "store": store, "url": url, "qty": qty,
-                 "price_each": price, "release_at": _release_at(d), "from": "card-resale", "status": "proposed", "budget": "PASS",
+                 "price_each": price, "release_at": _release_at(d), "preorder": bool(preorder), "budget_day": day,
+                 "from": "card-resale", "status": "proposed", "budget": "PASS",
                  "yes_text": "", "yes_at": "", "total": None,
                  "note": "card-resale %s: budget PASS, about %s incl. tax; %s left that month after it. Why: %s"
                          % (today.isoformat(), money(res.get("total", 0)), money(res.get("remaining_after", 0)),
                             "; ".join(d.get("why") or []) or "scored worth it by card-scout")}
         taken.append(order)
-        pending.append({"date": rel.isoformat(), "type": "buy", "item_id": order["item_id"], "name": order["name"],
+        pending.append({"date": day, "type": "buy", "item_id": order["item_id"], "name": order["name"],
                         "qty": qty, "unit_price": price, "amount": float(res.get("total") or 0), "store": store,
                         "note": "proposed " + order["id"]})
         new.append({"drop": d, "order": order, "result": res})
@@ -615,15 +654,15 @@ def plan_drops(drops_doc, orders, ledger, watch, stock, cfg, s, budget, today):
 
 
 def check_holdings(collection, prices, s, today):
-    out = []
-    seen = []
+    """One check for each printing and grade of each item you hold."""
+    by_item, seen = {}, []
+    for p in prices:
+        by_item.setdefault(p["item_id"], []).append(p)
     for r in collection:
-        iid = r.get("item_id")
-        if r.get("status", "held") in ("held", "listed") and iid and iid not in seen:
-            seen.append(iid)
-    for iid in seen:
-        out.append(peak_item(collection, prices, iid, s, today))
-    return out
+        key = (r.get("item_id"), _printing(r))
+        if r.get("status", "held") in ("held", "listed") and key[0] and key not in seen:
+            seen.append(key)
+    return [peak_item(collection, by_item.get(iid, []), iid, s, today, printing=p) for iid, p in seen]
 
 
 def weekly_report(plan, held, today, drops_doc, s):
@@ -672,8 +711,8 @@ def weekly_report(plan, held, today, drops_doc, s):
     if not sell:
         lines.append("  nothing")
     for h in sell:
-        lines.append("  %s %s: %s on %s, high %s on %s, down %.1f%%; cost %s, %s"
-                     % (h["item_id"], h["name"], money(h["last"]), h["last_date"], money(h["high"]),
+        lines.append("  %s: %s on %s, high %s on %s, down %.1f%%; cost %s, %s"
+                     % (_who(h), money(h["last"]), h["last_date"], money(h["high"]),
                         h["high_date"], h["fall_pct"], money(h["cost"]), pct(h["gain_pct"])))
         lines.append("     next: resale.py fees --price %s, then resale.py list %s" % (_n(h["last"]), h["item_id"]))
     lines.append("HOLD")
@@ -681,10 +720,10 @@ def weekly_report(plan, held, today, drops_doc, s):
         lines.append("  nothing")
     for h in hold:
         if h["last"] is None:
-            lines.append("  %s %s: no prices yet" % (h["item_id"], h["name"]))
+            lines.append("  %s: no prices yet" % _who(h))
         else:
-            lines.append("  %s %s: %s on %s (%s), high so far %s, trigger %s, floor %s"
-                         % (h["item_id"], h["name"], money(h["last"]), h["last_date"], pct(h["gain_pct"]),
+            lines.append("  %s: %s on %s (%s), high so far %s, trigger %s, floor %s"
+                         % (_who(h), money(h["last"]), h["last_date"], pct(h["gain_pct"]),
                             money(h["high"]), money(h["trigger"]), money(h["floor"])))
         lines.append("     " + h["reasons"][-1] if len(h["reasons"]) > 1 and "high has to reach" in h["reasons"][-1]
                      else "     " + h["reasons"][0])
@@ -693,7 +732,7 @@ def weekly_report(plan, held, today, drops_doc, s):
         lines.append("CHECK")
         for h in review:
             for w in h["warnings"]:
-                lines.append("  %s: %s" % (h["item_id"], w))
+                lines.append("  %s: %s" % (_who(h), w))
     lines.append("")
     lines.append("Next: /card-stock finds where each proposal is sold, /card-snipe lines it up for release day and "
                  "asks your yes for each order. Selling: draft a listing with resale.py list; you post it.")
@@ -742,8 +781,7 @@ def draft_listing(h, info, price, market, today, condition="", ship_choice=None,
                              (ascii_pokemon(name), 0), ("Factory Sealed", 1), ("New", 2)])
         cond = condition or "New (factory sealed)"
         desc = ["%s, factory sealed." % name,
-                "Condition: new, unopened, in the original factory seal. The photos show the actual item.",
-                "Bought at retail%s." % ((" (" + h["rows"][0].get("store") + ")") if h["rows"][0].get("store") else "")]
+                "Condition: new, unopened, in the original factory seal. The photos show the actual item."]
     else:
         number, set_name, rarity = "", h.get("set", ""), ""
         if info:
@@ -760,7 +798,7 @@ def draft_listing(h, info, price, market, today, condition="", ship_choice=None,
             cond = condition or "Graded: %s (add the certification number)" % grade
         else:
             cond = condition or "Ungraded (set the card condition after you look at it)"
-        about = ", ".join(x for x in (name, number, set_name, rarity) if x)
+        about = ", ".join(x for x in (name, number, set_name, rarity, h.get("variant", "")) if x)
         desc = ["Pokémon TCG single: %s." % about,
                 ("Graded %s. Certification number: (add it)." % grade) if grade else
                 ("Condition: %s." % (condition if condition else "see the condition field and the photos")),
@@ -773,7 +811,8 @@ def draft_listing(h, info, price, market, today, condition="", ship_choice=None,
     else:
         shipping = {"method": "tracked package (install card-ship for the rules)", "tracking": True,
                     "signature": None, "weight_oz": None}
-    doc = {"item_id": h["item_id"], "name": name, "marketplace": market, "price": round(float(price), 2),
+    doc = {"item_id": h["item_id"], "name": name, "variant": h.get("variant", ""), "grade": grade,
+           "marketplace": market, "price": round(float(price), 2),
            "title": title, "description": "\n".join(desc), "condition": cond, "shipping": shipping,
            "status": "draft", "created": today.isoformat()}
     if fee:
@@ -811,11 +850,13 @@ def listing_report(doc, path, s):
 
 # ---------- sales ----------
 
-def record_sale(collection, item_id, qty, price, on):
-    """Pure: the collection with qty of item_id marked sold (splitting a row if you sold part of it)."""
+def record_sale(collection, item_id, qty, price, on, printing=None):
+    """Pure: the collection with qty of item_id (of one _printing of it) marked sold, splitting a row if you sold
+    part of it."""
     rows = [dict(r) for r in collection]
     order = {"listed": 0, "held": 1, "incoming": 2}
-    cands = sorted([i for i, r in enumerate(rows) if r.get("item_id") == item_id and r.get("status", "held") in order],
+    cands = sorted([i for i, r in enumerate(rows) if r.get("item_id") == item_id and r.get("status", "held") in order
+                    and printing in (None, _printing(r))],
                    key=lambda i: (order[rows[i].get("status", "held")], i))
     if not cands:
         raise ResaleError("%s is not held in cards/collection.csv (nothing to sell)" % item_id)
@@ -863,6 +904,10 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--today", help="YYYY-MM-DD (default: today)")
     sub = ap.add_subparsers(dest="cmd")
+
+    def which(p):
+        p.add_argument("--variant", help="which printing, when you hold two kinds of this card")
+        p.add_argument("--grade", help="which grade, when you hold two kinds of this card (raw for ungraded)")
     p = sub.add_parser("weekly", help="the Monday run: proposals + hold/sell for everything you hold")
     p.add_argument("--no-write", action="store_true", help="report only, do not touch cards/orders.json")
     p = sub.add_parser("peak", help="the trailing rule for one item")
@@ -880,6 +925,7 @@ def main(argv=None):
     p.add_argument("--price", type=float, help="default: the latest price in cards/prices.csv")
     p.add_argument("--market", "--marketplace", dest="market", choices=sorted(MARKETS))
     p.add_argument("--condition", default="", help="e.g. \"Near mint or better\"")
+    which(p)
     p = sub.add_parser("posted", help="you posted the listing: mark it listed")
     p.add_argument("item_id")
     p.add_argument("--url", default="")
@@ -891,6 +937,7 @@ def main(argv=None):
     p.add_argument("--shipping", type=float, default=0.0, help="shipping the buyer paid, USD")
     p.add_argument("--fees", type=float, help="the fees from your invoice (default: worked out from fees.json)")
     p.add_argument("--market", "--marketplace", dest="market", choices=sorted(MARKETS))
+    which(p)
     a = ap.parse_args(argv)
     if not a.cmd:
         ap.print_help()
@@ -920,9 +967,11 @@ def main(argv=None):
                 return 0
             if a.cmd == "peak":
                 s = settings(read_config(d))
-                res = peak_item(read_csv(coll_path), read_prices(os.path.join(d, "prices.csv")), a.item_id, s, today,
-                                a.source)
-                print(json.dumps(res, indent=2) if a.json else peak_report(res))
+                coll, prices = read_csv(coll_path), read_prices(os.path.join(d, "prices.csv"))
+                res = [peak_item(coll, prices, a.item_id, s, today, a.source, p)
+                       for p in printings_held(coll, a.item_id) or [None]]
+                print(json.dumps(res if len(res) > 1 else res[0], indent=2) if a.json
+                      else "\n".join(peak_report(r) for r in res))
                 return 0
             if a.cmd == "weekly":
                 drops_doc = read_json(os.path.join(d, "drops.json"))
@@ -965,14 +1014,17 @@ def main(argv=None):
             if a.cmd == "list":
                 s = settings(read_config(d))
                 market = a.market or s["marketplace"]
-                h = holding(read_csv(coll_path), a.item_id)
+                coll = read_csv(coll_path)
+                h = holding(coll, a.item_id, which_copy(coll, a.item_id, a.variant, a.grade))
                 if not h:
                     raise ResaleError("%s is not held in cards/collection.csv (add it with /card-collect)" % a.item_id)
                 price = a.price
                 if price is None:
-                    src, pts, _ = history(read_prices(os.path.join(d, "prices.csv")), a.item_id, h["grade"])
-                    if not pts:
-                        raise ResaleError("no price for %s in cards/prices.csv: pass --price" % a.item_id)
+                    src, pts, raw = history(read_prices(os.path.join(d, "prices.csv")), a.item_id, h["grade"],
+                                            variant=h["variant"])
+                    if raw or not pts:           # a slab is not drafted at an ungraded price
+                        raise ResaleError("no %sprice for %s in cards/prices.csv: pass --price"
+                                          % (h["grade"] and h["grade"] + " ", a.item_id))
                     price = pts[-1][1]
                 h["handling_days"] = s["handling_days"]
                 ship = load_module(os.path.abspath(SHIP_PATH), "card_ship")
@@ -988,8 +1040,8 @@ def main(argv=None):
                 doc = draft_listing(h, card_cache(d, a.item_id), price, market, today, a.condition, choice, fee)
                 path = listing_path(d, a.item_id)
                 old = read_json(path)
-                if old and old.get("status") in ("listed", "sold"):
-                    raise ResaleError("%s is already %s (%s)" % (a.item_id, old.get("status"), path))
+                if old and old.get("status") == "listed":
+                    raise ResaleError("%s is already listed (%s)" % (a.item_id, path))
                 write_json(path, doc)
                 print(json.dumps(doc, indent=2, ensure_ascii=False) if a.json else listing_report(doc, path, s))
                 return 0
@@ -1005,7 +1057,8 @@ def main(argv=None):
                 write_json(path, doc)
                 rows = read_csv(coll_path)
                 for r in rows:
-                    if r.get("item_id") == a.item_id and r.get("status", "held") == "held":
+                    if r.get("item_id") == a.item_id and r.get("status", "held") == "held" \
+                            and _printing(r) == _printing(dict(r, **doc)):        # an old draft names no printing: any
                         r["status"] = "listed"
                 write_csv(coll_path, rows, COLLECTION_FIELDS)
                 print("Marked %s listed (%s)." % (a.item_id, path))
@@ -1013,19 +1066,28 @@ def main(argv=None):
             if a.cmd == "sold":
                 s = settings(read_config(d))
                 market = a.market or s["marketplace"]
-                rows, sold, cost = record_sale(read_csv(coll_path), a.item_id, a.qty, a.price, today.isoformat())
+                coll, led = read_csv(coll_path), os.path.join(d, "ledger.csv")
+                led_rows = read_csv(led)
+                if ("sell", a.item_id, "order " + a.order_ref) in [(r.get("type"), r.get("item_id"), r.get("note"))
+                                                                   for r in led_rows]:
+                    raise ResaleError("order %s of %s is already in %s; nothing was recorded (another copy, another "
+                                      "sale: give it its own --order-ref)" % (a.order_ref, a.item_id, led))
+                copy = which_copy(coll, a.item_id, a.variant, a.grade)
+                rows, sold, cost = record_sale(coll, a.item_id, a.qty, a.price, today.isoformat(), copy)
                 fee = a.fees if a.fees is not None else fee_calc(a.price, market, int(math.ceil(a.qty)), a.shipping)["fees"]
                 name = sold[0].get("name", "")
-                write_csv(coll_path, rows, COLLECTION_FIELDS)
-                led = os.path.join(d, "ledger.csv")
-                led_rows = read_csv(led) + ledger_rows(a.item_id, name, a.qty, a.price, a.shipping, fee, market,
-                                                       a.order_ref, today.isoformat())
-                write_csv(led, led_rows, LEDGER_FIELDS)
                 lp = listing_path(d, a.item_id)
                 doc = read_json(lp)
-                if doc:
-                    doc["status"] = "sold"
-                    write_json(lp, doc)
+                write_csv(led, led_rows + ledger_rows(a.item_id, name, a.qty, a.price, a.shipping, fee, market,
+                                                      a.order_ref, today.isoformat()), LEDGER_FIELDS)
+                try:
+                    write_csv(coll_path, rows, COLLECTION_FIELDS)
+                    if doc and copy == _printing(dict(sold[0], **doc)):        # not the listing of your other copy
+                        write_json(lp, dict(doc, status="sold"))
+                except OSError:                                    # a sale is in every file or in none
+                    write_csv(led, led_rows, LEDGER_FIELDS)
+                    write_csv(coll_path, coll, COLLECTION_FIELDS)
+                    raise
                 gross = cents(a.price * a.qty + a.shipping)
                 net = cents(gross - fee)
                 out = {"item_id": a.item_id, "name": name, "qty": a.qty, "price": a.price, "gross": gross, "fees": fee,
@@ -1040,10 +1102,13 @@ def main(argv=None):
                                                                           "your invoice)", money(net), money(cost),
                              money(net - cost), pct((net - cost) / cost * 100) if cost else "n/a"))
                     print("Wrote %s and %s." % (coll_path, led))
-                    print("Ship it with /card-ship: ship.py log %s --value %s --order-ref %s (the order total: add the "
-                          "buyer's sales tax if you know it)" % (a.item_id, _n(gross), a.order_ref))
+                    print("Ship it with /card-ship: ship.py log %s --value %s --order-ref %s --marketplace %s "
+                          "--item-price %s%s%s (the value is the order total: add the buyer's sales tax if you know it)"
+                          % (a.item_id, _n(gross), a.order_ref, market, _n(a.price),
+                             " --cards %s" % _n(a.qty) if a.qty > 1 and not a.item_id.startswith("sealed/") else "",
+                             " --graded" if sold[0].get("grade") else ""))
                 return 0
-    except (ResaleError, ValueError) as e:  # ValueError: card-budget's BudgetError
+    except (ResaleError, ValueError, OSError) as e:  # ValueError: card-budget's BudgetError; OSError: a file in use
         print("resale.py: %s" % e, file=sys.stderr)
         return 1
     return 1

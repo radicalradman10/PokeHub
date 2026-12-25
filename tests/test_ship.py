@@ -178,14 +178,14 @@ class Cli(unittest.TestCase):
         self.assertEqual(row["name"], "Delta Reign Elite Trainer Box")
 
 
-class AuditFixes(unittest.TestCase):
+class ExcelFiles(unittest.TestCase):
     def test_csv_with_excel_bom(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         p = os.path.join(d, "s.csv")
         with open(p, "w", encoding="utf-8-sig", newline="") as fh:
-            fh.write("sale_id,name\n1,ETB\n")
-        self.assertEqual(ship.read_csv(p)[0]["sale_id"], "1")
+            fh.write("item_id,name\n1,ETB\n")
+        self.assertEqual(ship.read_csv(p)[0]["item_id"], "1")
 
 
 if __name__ == "__main__":
@@ -241,3 +241,61 @@ class AuditFixes(unittest.TestCase):
         rows = [{"sold_on": "2026-12-02", "item_id": "a", "status": "to_ship"}]  # Wed + 2 = Fri 12-04
         self.assertEqual(ship.due_list(rows, D(2026, 12, 5), 2)[0]["state"], "DUE TODAY")
         self.assertEqual(ship.due_list(rows, D(2026, 12, 7), 2)[0]["state"], "OVERDUE")
+
+
+class AuditFixes3(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        shutil.copy(os.path.join(FX, "shipments.csv"), self.d)
+        self.log, self.led = os.path.join(self.d, "shipments.csv"), os.path.join(self.d, "ledger.csv")
+
+    def test_a_shipment_is_never_half_recorded(self):
+        import unittest.mock
+        real, before = ship.write_csv, log_rows()
+        for stuck in (self.log, self.led):
+            def write(path, rows, fields):
+                if path == stuck and rows:                        # putting the empty ledger back works
+                    raise PermissionError(13, "in use", path)
+                return real(path, rows, fields)
+            with self.subTest(stuck=os.path.basename(stuck)), unittest.mock.patch.object(ship, "write_csv", write):
+                code, _, err = run(["--dir", self.d, "shipped", "sv08.5-161", "--tracking", "T1", "--postage", "5"])
+                self.assertEqual((code, "in use" in err), (1, True))
+                self.assertEqual((ship.read_csv(self.log), ship.read_csv(self.led)), (before, []))
+        self.assertEqual(run(["--dir", self.d, "shipped", "sv08.5-161", "--tracking", "T1", "--postage", "5"])[0], 0)
+        self.assertEqual([r["amount"] for r in ship.read_csv(self.led)], ["5.00"])
+
+    def test_log_packs_the_copy_sold_last_and_every_card_in_the_order(self):
+        with open(os.path.join(self.d, "collection.csv"), "w", encoding="utf-8", newline="") as fh:
+            fh.write("item_id,name,grade,status,sold_on\nx-1,Held,,held,\nx-1,Slab,PSA 9,sold,2026-12-02\n"
+                     "x-1,Older,,sold,2026-11-02\n")
+        for ref, item, cards, want in (("A", "x-1", "1", "bubble mailer"), ("B", "x-2", "2", "eBay standard envelope"),
+                                       ("C", "x-2", "3", "bubble mailer")):
+            code, _, err = run(["--dir", self.d, "log", item, "--value", "15", "--order-ref", ref, "--cards", cards])
+            self.assertEqual(code, 0, err)
+            self.assertIn(want, ship.read_csv(self.log)[-1]["method"])
+        self.assertEqual([r["name"] for r in ship.read_csv(self.log) if r["item_id"] == "x-1"], ["Slab"])
+
+    def test_order_ref_marks_the_order_you_name(self):
+        rows = [dict(r, order_ref=ref) for r in log_rows()[:1] for ref in ("A", "B")]
+        ship.mark_shipped(rows, "sv08.5-161", "T1", order_ref="B", on="2026-12-03")
+        self.assertEqual([(r["order_ref"], r["status"]) for r in rows], [("A", "to_ship"), ("B", "shipped")])
+
+    def test_what_excel_and_you_changed_is_kept(self):
+        rows = [dict(r, sold_on="12/2/2026", buyer="Sam", **{"": "gift"}) for r in log_rows()]
+        ship.write_csv(self.log, rows, ship.SHIP_FIELDS + ["buyer", ""])                    # the last one has no title
+        self.assertEqual(ship.due_list(ship.read_csv(self.log), D(2026, 12, 7), 2)[0]["ship_by"], "2026-12-04")
+        self.assertEqual(run(["--dir", self.d, "shipped", "sv08.5-161", "--tracking", "T1"])[0], 0)
+        self.assertEqual([(r.get("buyer"), r.get("")) for r in ship.read_csv(self.log)], [("Sam", "gift")] * 3)
+        with self.assertRaises(ship.ShipError):
+            ship.parse_date("24/12/2026")
+
+    def test_a_file_that_lost_its_column_names_is_left_alone(self):
+        with open(self.log, encoding="utf-8", newline="") as fh:
+            hurt = "\n" + fh.read()
+        with open(self.log, "w", encoding="utf-8", newline="") as fh:
+            fh.write(hurt)
+        code, _, err = run(["--dir", self.d, "log", "x-1", "--value", "5", "--order-ref", "N-1"])
+        self.assertEqual((code, "column names" in err), (1, True), err)
+        with open(self.log, encoding="utf-8", newline="") as fh:
+            self.assertEqual(fh.read(), hurt)

@@ -317,6 +317,10 @@ class Cli(Net):
         code, out, _ = self.run_cli(["show", "--dir", self.d])
         self.assertIn("over $50.00 ETB", out)
 
+    def test_a_price_exactly_at_the_rule_is_within_it(self):
+        self.assertEqual([stock.judge({"price": p}, {"max": 50.0}) for p in (49.99, 50.0, 50.01)],
+                         ["within", "within", "over"])
+
     def test_check_json_carries_the_rule(self):
         self.two_pages()
         code, out, _ = self.check("--json")
@@ -402,3 +406,152 @@ class ReplaceRetry(unittest.TestCase):
             self.assertTrue(os.path.exists(path))
             self.assertEqual(len(srcs), 3)
             self.assertTrue(srcs[0].endswith(".%d.tmp" % os.getpid()))
+
+
+class MainProduct(unittest.TestCase):
+    """Only the product the page is about counts, at a price in dollars."""
+    LD = '<script type="application/ld+json">%s</script>'
+
+    def test_related_products_do_not_count(self):
+        etb = ('<meta itemprop="priceValidUntil" content="2027-12-31"><meta itemprop="price" content="79.99">'
+               '<link itemprop="availability" href="https://schema.org/OutOfStock">')
+        sleeves = '<span itemprop="price">$4.99</span><link itemprop="availability" href="https://schema.org/InStock">'
+        listed = self.LD % json.dumps({"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "item": {
+            "@type": "Product", "name": "Sleeves", "offers": {"price": 4.99, "availability": "InStock"}}}]})
+        for html, want in ((etb + sleeves, ("out_of_stock", 79.99, "microdata")),
+                           (listed + etb, ("out_of_stock", 79.99, "microdata")),
+                           (listed, ("unknown", None, "text"))):
+            r = stock.parse_page(html)
+            self.assertEqual((r["status"], r["price"], r["via"]), want)
+
+    def test_a_price_that_is_not_in_dollars_is_unknown(self):
+        def ld(offers):
+            return self.LD % json.dumps({"@type": "Product", "offers": offers})
+        micro = '<meta itemprop="priceCurrency" content="%s"><meta itemprop="price" content="79.99"><i itemprop="availability">InStock</i>'
+        offer = {"@type": "Offer", "availability": "InStock"}
+        for cur, want in (("CAD", None), ("usd", 79.99), ("$", 79.99)):
+            money = {"price": "79.99", "priceCurrency": cur}
+            for html in (ld(dict(offer, **money)), ld(dict(offer, priceSpecification=money)), micro % cur,
+                         ld({"@type": "AggregateOffer", "priceCurrency": cur, "offers": [dict(offer, price=79.99)]})):
+                r = stock.parse_page(html)
+                self.assertEqual((r["status"], r["price"]), ("in_stock", want), html)
+
+
+class Refusals(Net):
+    setUp, tearDown, run_cli = Cli.setUp, Cli.tearDown, Cli.run_cli
+    STORES = {"min_minutes_between_checks": 5, "blocked_cooldown_hours": 6}
+    A, B, C = ({"name": n, "store": "S", "url": "https://s.example/" + n} for n in "abc")
+
+    def test_a_robot_check_is_a_refusal_whatever_its_code(self):
+        widget = b'<title>Not found</title><div class="g-recaptcha"></div>'       # a sign-up form, not a robot check
+        fake = self.use({self.A["url"]: stock.HttpError(404, widget), self.C["url"]: b"",
+                         self.B["url"]: stock.HttpError(503, page("cloudflare-challenge.html"))})
+        res, _, _ = stock.check_items([self.A, self.B, self.C], {}, self.STORES, NOW, sleep=lambda s: None)
+        self.assertEqual(fake.calls, [self.A["url"], self.B["url"]])
+        self.assertEqual([(r["via"], r["http"]) for r in res], [("text", 404), ("blocked", 503), ("blocked", None)])
+
+    def test_the_whole_store_rests_until_the_cooldown_ends(self):
+        items = [self.B, self.A]
+        fake = self.use({self.A["url"]: stock.HttpError(403), self.B["url"]: page("bare-offer.html"),
+                         self.C["url"]: page("bare-offer.html")})
+
+        def go(cmd, clock, *extra):
+            with open(os.path.join(self.d, "watch.json"), "w", encoding="utf-8") as fh:
+                json.dump({"items": items}, fh)
+            code, _, err = self.run_cli([cmd, "--dir", self.d, "--now", "2026-12-02T%s:00-05:00" % clock] + list(extra))
+            self.assertEqual(code, 0, err)
+            with open(os.path.join(self.d, "stock.json"), encoding="utf-8") as fh:
+                return [r["status"] for r in json.load(fh)["results"]]
+        stock.PAUSE, pause = 0, stock.PAUSE
+        self.addCleanup(setattr, stock, "PAUSE", pause)
+        self.assertEqual(go("check", "09:00"), ["in_stock", "unknown"])
+        go("mark", "09:06", self.A["url"], "preorder")                     # you read the refused page in your browser
+        items.append(self.C)                                               # and watch one more page of that store
+        for clock in ("10:00", "12:00", "14:55"):
+            self.assertEqual(go("check", clock), ["in_stock", "preorder", "unknown"])
+        self.assertEqual(fake.calls, [self.B["url"], self.A["url"]])
+        fake.answers.update({i["url"]: page("discontinued.html") for i in items})
+        self.assertEqual(go("check", "15:05"), ["out_of_stock"] * 3)       # the runs in between didn't make it longer
+        self.assertEqual(fake.calls, [self.B["url"], self.A["url"]] * 2 + [self.C["url"]])
+
+
+class Together(Net):
+    """Runs that overlap don't lose each other's work."""
+    setUp, tearDown, run_cli = Cli.setUp, Cli.tearDown, Cli.run_cli
+    rules, two_pages, check = Cli.rules, Cli.two_pages, Cli.check
+
+    def test_the_lock_is_held_from_read_to_write_but_not_while_fetching(self):
+        import unittest.mock
+        seen, lock = [], os.path.join(self.d, ".lock")
+
+        def spy(what, real):
+            def call(path, *a):
+                seen.append((what, os.path.basename(path), os.path.exists(lock)))
+                return real(path, *a)
+            return call
+        self.two_pages()
+        with unittest.mock.patch.multiple(stock, read_json=spy("read", stock.read_json),
+                                          write_json=spy("write", stock.write_json), http_get=spy("get", stock.http_get)):
+            for name, go in (("watch.json", lambda: self.run_cli(["add", "--dir", self.d, "--name", "x", "--store", "A",
+                                                                  "--url", "https://a.example/etb"])),
+                             ("stock.json", self.check),
+                             ("stock.json", lambda: self.run_cli(["mark", "--dir", self.d, GS, "in_stock"]))):
+                del seen[:]
+                self.assertEqual(go()[0], 0)
+                self.assertIn(("read", name, True), seen[:seen.index(("write", name, True))])
+                self.assertFalse([s for s in seen if s[0] == "get" and s[2]])
+
+    def test_a_check_keeps_what_was_saved_while_it_was_fetching(self):
+        self.two_pages()
+        a, b, gone, real = "https://a.example/etb", "https://b.example/day", "https://gone.example/", stock.http_get
+        with open(os.path.join(self.d, "stock.json"), "w", encoding="utf-8") as fh:
+            json.dump({"results": [{"url": gone, "drop_id": "x", "status": "in_stock", "price": 5, "via": "json-ld",
+                                    "checked_at": "2026-06-01T09:00:00-05:00"}]}, fh)
+
+        def slow(url, headers=None):
+            if url == a:                      # Claude reads the other page in your browser meanwhile
+                self.run_cli(["mark", "--dir", self.d, b, "out_of_stock", "--now", "2026-12-02T21:30:20-05:00"])
+            return real(url)
+        stock.http_get = slow
+        self.assertEqual(self.check()[0], 0)
+        with open(os.path.join(self.d, "stock.json"), encoding="utf-8") as fh:
+            saved = sorted((r["url"], r["status"], r["via"]) for r in json.load(fh)["results"])
+        self.assertEqual(saved, [(a, "preorder", "json-ld"), (b, "out_of_stock", "browser")])    # `gone` isn't watched
+
+
+class Reviewed(Net):
+    setUp, tearDown, run_cli = Cli.setUp, Cli.tearDown, Cli.run_cli
+
+    def test_a_first_product_without_a_status_is_unknown(self):
+        ld = lambda *docs: "".join(MainProduct.LD % json.dumps(dict(d, **{"@type": "Product"})) for d in docs)
+        stock_of = lambda s, p: {"price": p, "availability": s}
+        etb, sleeves = {"name": "ETB"}, {"name": "Sleeves", "offers": stock_of("InStock", 4.99)}
+        item = '<div itemscope itemtype="https://schema.org/%s">'
+        micro = '<meta itemprop="price" content="%s"><link itemprop="availability" href="https://schema.org/%s">'
+        for html, want in ((ld(etb, sleeves), ("unknown", None)), (ld({}, sleeves), ("unknown", None)),
+                           (ld(etb, dict(etb, offers=stock_of("OutOfStock", 79.99)), sleeves), ("out_of_stock", 79.99)),
+                           (item % "Product" + "ETB</div>" + item % "Product" + micro % (4.99, "InStock"), ("unknown", None)),
+                           (item % "Product" + item % "Offer" + micro % (54.99, "OutOfStock") + "</div>" + item % "Offer"
+                            + micro % (55.99, "InStock"), ("in_stock", 55.99))):
+            r = stock.parse_page(html)
+            self.assertEqual((r["status"], r["price"]), want, html)
+
+    def test_a_refusal_rests_the_site_whatever_the_watch_list_says(self):
+        stock.PAUSE, pause = 0, stock.PAUSE
+        self.addCleanup(setattr, stock, "PAUSE", pause)
+        a, b = "https://s.example/a", "https://s.example/b"
+        other = "https://other.example/c"
+        fake = self.use({a: stock.HttpError(403), b: page("bare-offer.html"), other: page("bare-offer.html")})
+
+        def check(clock, *items):
+            with open(os.path.join(self.d, "watch.json"), "w", encoding="utf-8") as fh:
+                json.dump({"items": [{"name": "x", "store": s, "url": u} for s, u in items]}, fh)
+            self.assertEqual(self.run_cli(["check", "--dir", self.d, "--now", "2026-12-02T%s:00-05:00" % clock])[0], 0)
+        check("09:00", ("Pok\u00e9mon Center", a))
+        check("09:10", ("Pokemon Center", a))                              # the store under another name
+        for clock in ("09:20", "09:30"):                                   # none of its pages is watched for a while
+            check(clock, ("Other", other))
+        check("14:50", ("Pokemon Center", b))
+        self.assertEqual(fake.calls, [a, other, other])
+        check("15:05", ("Pokemon Center", b))
+        self.assertEqual(fake.calls, [a, other, other, b])

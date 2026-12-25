@@ -14,7 +14,8 @@ How check reads a product page, in order:
   1. JSON-LD (<script type="application/ld+json">): a Product, ProductGroup (hasVariant) or a
      bare Offer, anywhere in the block or its @graph; "offers" as one Offer, a list, or an
      AggregateOffer with nested offers. availability is a schema.org ItemAvailability value.
-  2. Microdata: itemprop="availability" (meta content, link href or text) and itemprop="price".
+  2. Microdata: the first itemprop="availability" (meta content, link href or text) and "price".
+  Related products on the page never count, and a price that is not in US dollars is unknown.
   3. Nothing found: status unknown. Claude then reads the page in your own browser (mark).
 
   schema.org value                          status
@@ -35,7 +36,7 @@ availability, or did not load: see the note; the status is unknown), blocked, br
 Politeness rules, all enforced:
   - ONE GET per URL per run, with a 2-second pause between requests, a clear User-Agent and
     a 20 s timeout. No retries.
-  - HTTP 403 or 429, or a CAPTCHA / "Robot or human?" / challenge page: via blocked, status
+  - HTTP 403 or 429, or a CAPTCHA / "Robot or human?" / challenge page (any code): via blocked, status
     unknown, and that store is skipped for the rest of the run. It never retries, rotates user
     agents or works around a block. A store that does not answer is skipped for the run too.
   - A URL checked less than stores.min_minutes_between_checks ago (cards/config.json, default 5)
@@ -58,6 +59,7 @@ cards/config.json; writes cards/stock.json {"checked", "results": [{"url","store
 """
 
 import argparse
+import contextlib
 import datetime
 import html
 import importlib.util
@@ -163,17 +165,18 @@ def _types(node):
 
 
 def _offer_price(o):
-    for k in ("price", "lowPrice"):
-        p = to_price(o.get(k))
-        if p:
-            return p
+    """The offer's price in US dollars, as your price rules are, or None."""
     spec = o.get("priceSpecification")
-    for s in (spec if isinstance(spec, list) else [spec]):
-        if isinstance(s, dict):
-            p = to_price(s.get("price"))
+    for s in [o] + (spec if isinstance(spec, list) else [spec]):
+        if isinstance(s, dict) and _is_usd(s.get("priceCurrency") or o.get("priceCurrency")):
+            p = to_price(s.get("price")) or to_price(s.get("lowPrice"))
             if p:
                 return p
     return None
+
+
+def _is_usd(currency):
+    return str(currency or "USD").strip().upper() in ("USD", "US$", "$")
 
 
 def flatten_offers(offers):
@@ -184,7 +187,8 @@ def flatten_offers(offers):
             out.extend(flatten_offers(o))
     elif isinstance(offers, dict):
         if "offers" in offers:
-            out.extend(flatten_offers(offers.get("offers")))
+            out.extend(dict({"priceCurrency": offers.get("priceCurrency")}, **o)
+                       for o in flatten_offers(offers.get("offers")))
         if "availability" in offers or ("offers" not in offers and _offer_price(offers)):
             out.append(offers)
     return out
@@ -265,10 +269,12 @@ def parse_jsonld(text):
     found = {"products": [], "offers": []}
     for b in blocks:
         _walk(b, found, top=True)
-    for kind in ("products", "offers"):  # a list of related products only counts if the page has nothing else
-        found[kind] = [n for n, t in found[kind] if t] or [n for n, t in found[kind]]
+    for kind in ("products", "offers"):  # a list of related products never counts
+        found[kind] = [n for n, t in found[kind] if t]
     name, price_only = None, None
-    for p in found["products"]:
+    for i, p in enumerate(found["products"]):         # the first is the page's own, even when it says nothing about stock
+        if i and (not name or p.get("name") != name):
+            continue                    # (a review widget may describe that same product once more)
         offers = _product_offers(p)
         name = name or p.get("name")
         best = _best(offers)
@@ -292,31 +298,27 @@ def _attr(tag, name):
     return html.unescape(next(g for g in m.groups()[1:] if g is not None))
 
 
+def _itemprops(text, name):
+    """Each itemprop=name on the page, in order: its content or href, else the text after the tag."""
+    for m in re.finditer(r"<[a-z][^>]*\bitemprop\s*=\s*[\"']?%s(?!\w)[^>]*>" % name, text, re.I):
+        val = _attr(m.group(0), "content") or _attr(m.group(0), "href")
+        yield html.unescape(text[m.end():m.end() + 200].split("<", 1)[0]).strip() if val is None else val.strip()
+
+
 def parse_microdata(text):
-    tag_pat = r"<[a-z][^>]*\bitemprop\s*=\s*[\"']?%s[\"']?[^>]*>"
-    cands = []
-    for m in re.finditer(tag_pat % "availability", text, re.I):
-        tag = m.group(0)
-        val = _attr(tag, "content") or _attr(tag, "href")
-        if val is None:
-            after = text[m.end():m.end() + 200]
-            val = html.unescape(after.split("<", 1)[0]).strip()
-        st = norm_availability(val)
-        if st:
-            cands.append((RANK[st], st, re.split(r"[/:#]", val.strip().rstrip("/"))[-1]))
-    prices = []
-    for m in re.finditer(tag_pat % "price", text, re.I):
-        tag = m.group(0)
-        val = _attr(tag, "content")
-        if val is None:
-            val = html.unescape(text[m.end():m.end() + 80].split("<", 1)[0])
-        p = to_price(val)
-        if p:
-            prices.append(p)
-    if not cands:
-        return {"status": None, "price": min(prices) if prices else None, "availability": None}
-    cands.sort()
-    return {"status": cands[0][1], "price": prices[0] if prices else None, "availability": cands[0][2]}
+    """The first product on the page, at its best offer: the products after it are related ones."""
+    starts = lambda kind: [m.start() for m in re.finditer(
+        r"<[^>]*\bitemtype\s*=\s*[\"']?https?://schema\.org/%s\b" % kind, text, re.I)]
+    text = text[:(starts("Product")[1:] or [len(text)])[0]]
+    cuts, currency = [0] + starts("Offer")[1:] + [len(text)], next(_itemprops(text, "priceCurrency"), "")
+    best = _best([{"availability": next((v for v in _itemprops(part, "availability") if norm_availability(v)), None),
+                   "price": next((p for p in map(to_price, _itemprops(part, "price")) if p), None),
+                   "priceCurrency": next(_itemprops(part, "priceCurrency"), currency)}
+                  for part in (text[a:b] for a, b in zip(cuts, cuts[1:]))])
+    if best:
+        return dict(zip(("status", "price", "availability"), best))
+    price = next((p for p in map(to_price, _itemprops(text, "price")) if p), None)
+    return {"status": None, "price": price if _is_usd(currency) else None, "availability": None}
 
 
 def title_of(text):
@@ -406,6 +408,12 @@ def load_budget(path=BUDGET_PATH):
     return mod
 
 
+def data_lock(data_dir):
+    """card-budget's lock (one run at a time on the data folder, read -> write), or none when it is not there."""
+    budget = load_budget()
+    return budget.data_lock(data_dir) if budget else contextlib.nullcontext()
+
+
 def rule_finder(data_dir, budget=None):
     """A function: watch item or result -> its price rule {"type", "max", "words", "short"}, or None.
     The rule for its type decides at every store; a page's own max_price is not read."""
@@ -476,6 +484,11 @@ def store_name(item):
     return host[4:] if host.startswith("www.") else host
 
 
+def site(r):
+    """The page's site, whatever name its store has: a refusal rests the site."""
+    return store_name({"url": str(r.get("url") or "")})
+
+
 def money(p):
     return "" if p is None else "$" + "{:,.2f}".format(float(p))
 
@@ -491,9 +504,17 @@ def check_items(items, previous, stores_cfg, now=None, force=False, pause=None, 
     prev = dict((r.get("url"), r) for r in (previous or {}).get("results", []) if r.get("url"))
     min_gap = float(stores_cfg.get("min_minutes_between_checks") or 0)
     cooldown = float(stores_cfg.get("blocked_cooldown_hours") or 0)
-    stopped = {}
+
+    def minutes(at):
+        return (now - parse_time(at)).total_seconds() / 60.0
     results, new, notes = [], [], []
-    fetched = 0
+    fetched, stopped = 0, {}                      # stopped: store -> (why it is not asked, since when)
+    for r in list(prev.values()) + (previous or {}).get("refused", []):     # a refusal by one page rests the whole store
+        at, key = refused_at(r), site(r)
+        if at and not force and key not in stopped and minutes(at) < cooldown * 60:
+            stopped[key] = ("was blocked %d min ago" % minutes(at), parse_time(at))
+            notes.append("skipped: %s was blocked %d min ago (cooldown %s h; --force to override)"
+                         % (r["store"], minutes(at), _n(cooldown)))
     for item in items:
         url = str(item.get("url") or "").strip()
         if not url.lower().startswith(("http://", "https://")):
@@ -502,25 +523,20 @@ def check_items(items, previous, stores_cfg, now=None, force=False, pause=None, 
         store = store_name(item)
         base = {"url": url, "store": store, "name": item.get("name", ""), "drop_id": item.get("drop_id", "")}
         old = prev.get(url)
-        if old and old.get("checked_at") and not force:
-            age = (now - parse_time(old["checked_at"])).total_seconds() / 60.0
-            if age < min_gap:
-                results.append(dict(old))
-                notes.append("not fetched: %s at %s, checked %d min ago (minimum %s min; --force to override)"
-                             % (item.get("name") or url, store, int(age), _n(min_gap)))
-                continue
-            if old.get("via") == "blocked" and age < cooldown * 60:
-                results.append(dict(old))
-                stopped.setdefault(store.lower(), "was blocked %d min ago" % int(age))
-                notes.append("skipped: %s at %s was blocked %d min ago (cooldown %s h; --force to override)"
-                             % (item.get("name") or url, store, int(age), _n(cooldown)))
-                continue
-        if store.lower() in stopped:
-            r = dict(base, status="unknown", price=None, checked_at=now.isoformat(), http=None, via="blocked",
-                     availability=None, note="skipped: %s %s earlier this run" % (store, stopped[store.lower()]))
-            if stopped[store.lower()] == "did not answer":
-                r["via"] = "text"
-            results.append(r)
+        if old and old.get("checked_at") and not force and minutes(old["checked_at"]) < min_gap:
+            results.append(dict(old))
+            notes.append("not fetched: %s at %s, checked %d min ago (minimum %s min; --force to override)"
+                         % (item.get("name") or url, store, minutes(old["checked_at"]), _n(min_gap)))
+            continue
+        key = site(item)
+        if key in stopped:
+            why, since = stopped[key]
+            if old and old.get("checked_at") and parse_time(old["checked_at"]) >= since:
+                results.append(dict(old))         # the refusal itself, or what you read in your browser after it
+            else:                                 # since, not now: a skipped page must not make the rest longer
+                results.append(dict(base, status="unknown", price=None, checked_at=since.isoformat(), http=None,
+                                    via="text" if why.startswith("did not answer") else "blocked", availability=None,
+                                    note="skipped: %s %s" % (store, why)))
             continue
         if fetched and pause:
             sleep(pause)
@@ -530,13 +546,14 @@ def check_items(items, previous, stores_cfg, now=None, force=False, pause=None, 
             res = parse_page(body, url)
             code = 200
             if res["via"] == "blocked":
-                stopped[store.lower()] = "showed a robot check"
+                stopped[key] = ("showed a robot check earlier this run", now)
         except HttpError as e:
             code = e.code
-            if e.code in (403, 429):
+            # on a "not found" page only the title counts: a sign-up form there can have a CAPTCHA too
+            if e.code in (403, 429) or looks_blocked(e.body.decode("utf-8", "replace"), e.code in (404, 410)):
                 res = {"status": "unknown", "price": None, "via": "blocked", "availability": None,
                        "note": "HTTP %d: the store refused this request; check it in your browser" % e.code}
-                stopped[store.lower()] = "refused a request (HTTP %d)" % e.code
+                stopped[key] = ("refused a request (HTTP %d) earlier this run" % e.code, now)
             else:
                 res = {"status": "unknown", "price": None, "via": "text", "availability": None,
                        "note": "HTTP %d%s" % (e.code, ": the page is not there (not listed yet?)"
@@ -545,7 +562,7 @@ def check_items(items, previous, stores_cfg, now=None, force=False, pause=None, 
             code = None
             res = {"status": "unknown", "price": None, "via": "text", "availability": None,
                    "note": "no answer: %s" % (getattr(e, "reason", None) or e)}
-            stopped[store.lower()] = "did not answer"
+            stopped[key] = ("did not answer earlier this run", now)
         r = dict(base)
         if not r["name"] and res.get("name"):
             r["name"] = res["name"]
@@ -556,6 +573,11 @@ def check_items(items, previous, stores_cfg, now=None, force=False, pause=None, 
         if line:
             new.append(line)
     return results, new, notes
+
+
+def refused_at(r):
+    """When the store refused this page, or None. r: a result, or one of merge's "refused"."""
+    return r.get("checked_at") if r.get("via") == "blocked" else r.get("blocked_at")
 
 
 def new_line(r, old, rule=None):
@@ -578,16 +600,24 @@ def _n(x):
 
 
 def merge(previous, results, now):
-    """Previous results with these replaced in place (by URL); new URLs go at the end."""
+    """Previous results with these replaced in place (by URL), unless the previous one is newer; new URLs go at
+    the end."""
     out = [dict(r) for r in (previous or {}).get("results", [])]
     where = dict((r.get("url"), i) for i, r in enumerate(out))
     for r in results:
         if r["url"] in where:
-            out[where[r["url"]]] = r
+            have = out[where[r["url"]]].get("checked_at")
+            if not have or parse_time(have) <= parse_time(r["checked_at"]):
+                out[where[r["url"]]] = r
         else:
             where[r["url"]] = len(out)
             out.append(r)
-    return {"checked": _now(now).isoformat(), "results": out}
+    refused = {}                      # kept apart: a page you stop watching, or read yourself, ends no rest
+    for r in (previous or {}).get("refused", []) + (previous or {}).get("results", []) + list(results):
+        at, key = refused_at(r), site(r)
+        if at and (key not in refused or parse_time(at) > parse_time(refused[key]["blocked_at"])):
+            refused[key] = {"url": r["url"], "store": r.get("store", ""), "blocked_at": at}
+    return {"checked": _now(now).isoformat(), "results": out, "refused": list(refused.values())}
 
 
 def table(results, find=None):
@@ -618,8 +648,12 @@ def cmd_check(a):
     previous = read_json(path, {"results": []})
     find = rule_finder(a.dir)
     results, new, notes = check_items(watch["items"], previous, store_config(a.dir), a.now, a.force, rule=find)
-    doc = merge(previous, results, a.now)
-    write_json(path, doc)
+    with data_lock(a.dir):        # not while fetching, so read again: another run may have saved in the meantime
+        watch = read_json(os.path.join(a.dir, "watch.json"), {})
+        urls = set(str(i.get("url") or "").strip() for i in watch.get("items", []))
+        doc = merge(read_json(path, {}), results, a.now)
+        doc["results"] = [r for r in doc["results"] if r.get("url") in urls]    # not the pages you stopped watching
+        write_json(path, doc)
     if a.json:
         print(json.dumps({"checked": doc["checked"], "results": [with_rule(r, find) for r in results], "new": new,
                           "notes": notes}, indent=2, ensure_ascii=False))
@@ -759,9 +793,10 @@ def main(argv=None):
         ap.print_help()
         return 1
     try:
-        return {"check": cmd_check, "show": cmd_show, "parse": cmd_parse, "mark": cmd_mark,
-                "add": cmd_add}[a.cmd](a)
-    except (StockError, OSError) as e:
+        with data_lock(a.dir) if a.cmd in ("mark", "add") else contextlib.nullcontext():
+            return {"check": cmd_check, "show": cmd_show, "parse": cmd_parse, "mark": cmd_mark,
+                    "add": cmd_add}[a.cmd](a)
+    except (StockError, ValueError, OSError) as e:  # ValueError: card-budget's BudgetError
         print("stock.py: %s" % e, file=sys.stderr)
         return 1
 
