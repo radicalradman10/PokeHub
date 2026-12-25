@@ -411,6 +411,20 @@ class Titles(unittest.TestCase):
         self.assertEqual(doc["condition"], "New (factory sealed)")
 
 
+class Condition(unittest.TestCase):
+    def test_a_tagged_copy_is_checked_at_its_share_of_the_near_mint_price(self):
+        rows = [{"date": datetime.date(2026, 12, n), "item_id": "x-1", "variant": "", "source": "tcgplayer-market",
+                 "price": p} for n, p in ((1, 100.0), (2, 80.0))]
+        coll = [{"item_id": "x-1", "name": "X", "qty": "1", "cost_each": "0", "bought_on": "2026-11-01",
+                 "status": "held", "note": "Condition: Heavily Played (Collectr)"}]
+        r = resale.peak_item(coll, rows, "x-1", resale.settings({}), datetime.date(2026, 12, 2))
+        self.assertEqual((r["last"], r["high"], r["fall_pct"]), (24.0, 30.0, 20.0))
+
+    def test_the_same_rule_as_the_binder(self):
+        binder = load("card-collect", "binder")
+        self.assertEqual(resale.CONDITIONS, binder.CONDITIONS)
+
+
 if __name__ == "__main__":
     unittest.main()
 

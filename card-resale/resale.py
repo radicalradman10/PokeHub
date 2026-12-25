@@ -269,21 +269,37 @@ def _pick_source(rows):
 GRADED_RX = re.compile(r"^(PSA|BGS|CGC|SGC|TAG|ACE|BECKETT)\b", re.I)  # same as card-collect/binder.py
 
 
-def printing_rows(rows, grade="", variant=""):
+# A played copy's share of the near-mint price, in %: the rounded middle of the ranges five public condition guides
+# gave on 2026-12-24 (sources in card-collect/SKILL.md). The same in binder.py and resale.py.
+CONDITIONS = {"near mint": 100, "nm": 100, "lightly played": 75, "lp": 75, "moderately played": 50, "mp": 50,
+              "heavily played": 30, "hp": 30, "damaged": 15, "dmg": 15}
+CONDITION_RX = re.compile(r"\bcondition:\s*(%s)\b" % "|".join(CONDITIONS), re.I)
+
+
+def condition_pct(source, grade, note):
+    """The % of a price that counts for this copy, from "Condition: Heavily Played" in its note. Only a TCGplayer
+    market price is cut: a grade, a Collectr price or a sold price you added is already for a copy like yours."""
+    m = CONDITION_RX.search(note or "")
+    return CONDITIONS[m.group(1).lower()] if m and source == "tcgplayer-market" and not grade else 100
+
+
+def printing_rows(rows, grade="", variant="", note=""):
     """(the prices that count for one copy, raw_for_graded): a graded copy's own grade, else raw prices; of
-    those its own printing's, another printing's only when there are none. The same in binder.py and resale.py."""
+    those its own printing's, another printing's only when there are none; at the note's condition_pct.
+    The same in binder.py and resale.py."""
     g = [r for r in rows if grade and r["variant"].lower() == grade.strip().lower()]
     if g:
         return g, False
     rows = [r for r in rows if not GRADED_RX.match(r["variant"])]
     own = [r for r in rows if variant and r["variant"].lower() == variant.strip().lower()]
-    return own or rows, bool(grade and rows)
+    return ([dict(r, price=r["price"] * condition_pct(r["source"], grade, note) / 100.0) for r in own or rows],
+            bool(grade and rows))
 
 
-def history(prices, item_id, grade="", source=None, variant=""):
+def history(prices, item_id, grade="", source=None, variant="", note=""):
     """(source, [(date, price)], raw_for_graded): one source, one price per day (that day's rows
     averaged, as card-price does), oldest first, for one printing or grade (printing_rows)."""
-    rows, raw_for_graded = printing_rows([r for r in prices if r["item_id"] == item_id], grade, variant)
+    rows, raw_for_graded = printing_rows([r for r in prices if r["item_id"] == item_id], grade, variant, note)
     src = source or _pick_source(rows)
     by_day = {}
     for r in rows:
@@ -419,7 +435,8 @@ def holding(collection, item_id, printing=None):
     first = rows[0]
     return {"item_id": item_id, "name": first.get("name", ""), "kind": first.get("kind", ""),
             "set": first.get("set", ""), "variant": first.get("variant", ""), "grade": first.get("grade", ""),
-            "qty": qty, "cost": cost, "bought_on": min(dates) if dates else None,
+            # shortcut: copies of one printing in two conditions go by the first row's, group by it when you hold such a pair
+            "note": first.get("note", ""), "qty": qty, "cost": cost, "bought_on": min(dates) if dates else None,
             "status": ",".join(sorted(set(r.get("status", "held") for r in rows))), "rows": rows}
 
 
@@ -427,7 +444,7 @@ def peak_item(collection, prices, item_id, s, today, source=None, printing=None)
     h = holding(collection, item_id, printing)
     if not h:
         raise ResaleError("%s is not in cards/collection.csv as held (add it with /card-collect)" % item_id)
-    src, pts, raw = history(prices, item_id, h["grade"], source, h["variant"])
+    src, pts, raw = history(prices, item_id, h["grade"], source, h["variant"], h["note"])
     res = peak_check(pts, h["cost"], s, today, h["bought_on"])
     res.update({"item_id": item_id, "name": h["name"], "qty": h["qty"], "status": h["status"], "source": src,
                 "bought_on": h["bought_on"].isoformat() if h["bought_on"] else None, "variant": h["variant"],
@@ -1021,7 +1038,7 @@ def main(argv=None):
                 price = a.price
                 if price is None:
                     src, pts, raw = history(read_prices(os.path.join(d, "prices.csv")), a.item_id, h["grade"],
-                                            variant=h["variant"])
+                                            variant=h["variant"], note=h["note"])
                     if raw or not pts:           # a slab is not drafted at an ungraded price
                         raise ResaleError("no %sprice for %s in cards/prices.csv: pass --price"
                                           % (h["grade"] and h["grade"] + " ", a.item_id))

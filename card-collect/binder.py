@@ -22,7 +22,9 @@ The rules:
   value     the latest USD price per item in cards/prices.csv; when one day
             has several sources: tcgplayer-market, then ebay-sold, then user.
             A graded card uses prices whose variant is its grade ("PSA 10")
-            and says so when it only has ungraded prices. Items with no price
+            and says so when it only has ungraded prices. "Condition: Heavily
+            Played" in a raw card's note cuts TCGplayer's near-mint price to
+            its share (CONDITIONS: LP 75, MP 50, HP 30, DMG 15%). Items with no price
             are listed as unpriced, never guessed.
   gain      (price - cost each) x qty; sold rows count as realized (sold_price
             is the price each), before fees and postage
@@ -285,20 +287,36 @@ def read_prices(path):
     return rows
 
 
-def printing_rows(rows, grade="", variant=""):
+# A played copy's share of the near-mint price, in %: the rounded middle of the ranges five public condition guides
+# gave on 2026-12-24 (sources in card-collect/SKILL.md). The same in binder.py and resale.py.
+CONDITIONS = {"near mint": 100, "nm": 100, "lightly played": 75, "lp": 75, "moderately played": 50, "mp": 50,
+              "heavily played": 30, "hp": 30, "damaged": 15, "dmg": 15}
+CONDITION_RX = re.compile(r"\bcondition:\s*(%s)\b" % "|".join(CONDITIONS), re.I)
+
+
+def condition_pct(source, grade, note):
+    """The % of a price that counts for this copy, from "Condition: Heavily Played" in its note. Only a TCGplayer
+    market price is cut: a grade, a Collectr price or a sold price you added is already for a copy like yours."""
+    m = CONDITION_RX.search(note or "")
+    return CONDITIONS[m.group(1).lower()] if m and source == "tcgplayer-market" and not grade else 100
+
+
+def printing_rows(rows, grade="", variant="", note=""):
     """(the prices that count for one copy, raw_for_graded): a graded copy's own grade, else raw prices; of
-    those its own printing's, another printing's only when there are none. The same in binder.py and resale.py."""
+    those its own printing's, another printing's only when there are none; at the note's condition_pct.
+    The same in binder.py and resale.py."""
     g = [r for r in rows if grade and r["variant"].lower() == grade.strip().lower()]
     if g:
         return g, False
     rows = [r for r in rows if not GRADED_RX.match(r["variant"])]
     own = [r for r in rows if variant and r["variant"].lower() == variant.strip().lower()]
-    return own or rows, bool(grade and rows)
+    return ([dict(r, price=r["price"] * condition_pct(r["source"], grade, note) / 100.0) for r in own or rows],
+            bool(grade and rows))
 
 
-def latest_price(prices, item_id, grade="", variant=""):
+def latest_price(prices, item_id, grade="", variant="", note=""):
     """(price, date, source, raw_for_graded) or None: the newest USD price for this item."""
-    rows, raw = printing_rows([r for r in prices if r["item_id"] == item_id], grade, variant)
+    rows, raw = printing_rows([r for r in prices if r["item_id"] == item_id], grade, variant, note)
     if not rows:
         return None
     last = max(r["date"] for r in rows)
@@ -326,7 +344,7 @@ def valuation(collection, prices, today):
                          "gain": round((sp - cost) * qty, 2) if sp is not None else None})
             continue
         iid = r.get("item_id", "")
-        lp = latest_price(by_item.get(iid, []), iid, r.get("grade", ""), r.get("variant", ""))
+        lp = latest_price(by_item.get(iid, []), iid, r.get("grade", ""), r.get("variant", ""), r.get("note", ""))
         base = {"item_id": r.get("item_id"), "name": r.get("name", ""), "kind": r.get("kind", ""),
                 "set": r.get("set", ""), "variant": r.get("variant", ""), "grade": r.get("grade", ""),
                 "status": status, "qty": qty, "cost_each": cost, "cost": round(cost * qty, 2),
@@ -339,6 +357,7 @@ def valuation(collection, prices, today):
         base.update({"price": price, "price_date": day.isoformat(), "source": src, "value": round(value, 2),
                      "gain": round(value - cost * qty, 2),
                      "gain_pct": round((price - cost) / cost * 100, 2) if cost else None,
+                     "condition_pct": condition_pct(src, r.get("grade"), r.get("note")),
                      "raw_for_graded": raw, "stale_days": (today - day).days if (today - day).days > STALE_DAYS else 0})
         rows.append(base)
     cost_p = round(sum(x["cost"] for x in rows), 2)
@@ -383,6 +402,8 @@ def value_report(v, today):
     for x in v["rows"]:
         if x["raw_for_graded"]:
             lines.append("Note: %s is graded %s but only has ungraded prices." % (x["item_id"], x["grade"]))
+        if x["condition_pct"] < 100:
+            lines.append("Note: %s is priced at %d%% of near mint for its condition." % (x["item_id"], x["condition_pct"]))
         if x["stale_days"]:
             lines.append("Note: %s's latest price is %d days old." % (x["item_id"], x["stale_days"]))
     if v["sold"]:

@@ -62,6 +62,17 @@ changes nothing. Close the file before a command that changes it.
   several sources: `tcgplayer-market`, then `ebay-sold`, then `user`. A graded
   card uses prices whose variant is its grade (`PSA 10`) and is flagged when it
   only has raw prices. Prices over 14 days old are flagged.
+- **Condition**: TCGplayer's market price is for a near-mint copy. A raw card
+  with `Condition: Heavily Played` in its note (`--note`; or NM, LP, MP, HP,
+  DMG) counts at a share of it: near mint 100%, lightly played 75%, moderately
+  played 50%, heavily played 30%, damaged 15%. There is no official figure:
+  these are the rounded middles of the ranges in guides by
+  [Rare Candy](https://rarecandy.com/blog/pokemon-card-condition-guide),
+  [Pokex](https://scanpokemon.com/guides/pokemon-card-conditions) (two guides),
+  [PokeScope](https://pokescope.app/condition-guide/) and
+  [Eyevo](https://eyevotcg.com/blog/pokemon-card-condition-guide/), read on
+  2026-12-24. A graded card, a Collectr price and a sold price you added are
+  left alone: they are already for a copy like yours. No tag counts as near mint.
 - **Gain** = (price - cost each) x qty. Sold rows count as realized gain
   (`sold_price` is per unit), before fees and postage.
 - **Set completion** compares what you own (not sold) with TCGdex's card list

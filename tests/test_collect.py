@@ -306,6 +306,31 @@ class Printings(unittest.TestCase):
                          (200.0, D(2026, 12, 1), "tcgplayer-market", True))
 
 
+class Condition(unittest.TestCase):
+    def price(self, note, source="tcgplayer-market", grade=""):
+        rows = [{"date": D(2026, 12, 2), "item_id": "x-1", "variant": "holofoil", "source": source, "price": 40.0}]
+        coll = [{"item_id": "x-1", "variant": "holofoil", "qty": "2", "cost_each": "0", "grade": grade, "note": note}]
+        row = binder.valuation(coll, rows, TODAY)["rows"][0]
+        return row["price"], row["value"], row["condition_pct"]
+
+    def test_a_tagged_copy_is_a_share_of_the_near_mint_price(self):
+        for note, pct in (("", 100), ("Condition: Near Mint", 100), ("condition: lp", 75),
+                          ("Condition: Lightly Played", 75), ("Cosmos Holo; Condition: Moderately Played (Collectr)", 50),
+                          ("Condition: Heavily Played (Collectr)", 30), ("Condition: Damaged", 15),
+                          ("Condition: hpx", 100), ("bought from a damaged box", 100)):
+            self.assertEqual(self.price(note), (40.0 * pct / 100, 80.0 * pct / 100, pct), note)
+
+    def test_only_a_near_mint_price_is_reduced(self):
+        for source in ("collectr", "ebay-sold", "user"):       # already the price of a copy like yours
+            self.assertEqual(self.price("Condition: HP", source), (40.0, 80.0, 100), source)
+        self.assertEqual(self.price("Condition: HP", grade="PSA 6"), (40.0, 80.0, 100))
+
+    def test_value_says_so(self):
+        rows = [{"date": D(2026, 12, 2), "item_id": "x-1", "variant": "", "source": "tcgplayer-market", "price": 40.0}]
+        v = binder.valuation([{"item_id": "x-1", "name": "Dialga", "qty": "1", "note": "Condition: HP"}], rows, TODAY)
+        self.assertIn("Note: x-1 is priced at 30% of near mint for its condition.", binder.value_report(v, TODAY))
+
+
 class HandEdited(unittest.TestCase):
     def test_what_excel_and_you_changed_is_kept(self):
         self.assertEqual(binder.parse_date("1/5/2026"), D(2026, 1, 5))

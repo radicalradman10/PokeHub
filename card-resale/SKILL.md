@@ -69,7 +69,8 @@ with the reason instead.
 **Peak (the trailing rule).** From `cards/prices.csv`, one source (the one
 with the most points) and only prices since you bought it. Each printing and
 grade you hold is checked on its own cost and prices; another printing's
-prices count only when yours has none:
+prices count only when yours has none. A raw card tagged with its condition
+is checked at that share of the near-mint price (card-collect's Condition rule):
 
 - SELL when the latest price is at least cost x (1 + `min_gain_pct`/100)
   (default +30%), AND it has fallen at least `trail_pct` (default 8%) from its

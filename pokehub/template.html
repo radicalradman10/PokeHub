@@ -694,6 +694,7 @@ const D = /*__DATA__*/null;
       else if (!r.priced) out.append(chip("neutral", "No price"));
       if (r.stale_days) out.append(chip("warn", r.stale_days + " days old"));
       if (r.raw_for_graded) out.append(chip("warn", "Ungraded price"));
+      if (r.condition_pct < 100) out.append(el("span", { class: "tag", text: r.condition_pct + "% of near mint" }));
       if (r.note) out.append(el("span", { class: "tag", title: r.note, text: "note" }));
       return out.childNodes.length ? out : null;
     }

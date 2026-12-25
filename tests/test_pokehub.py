@@ -67,6 +67,25 @@ class Build(Fixture):
         self.assertEqual((t["value"], t["gain"]), (1675.9, 432.92))
         self.assertEqual([f for f in os.listdir(self.tmp) if f.endswith(".tmp")], [])
 
+    def test_a_played_copy_is_reduced_once_everywhere(self):
+        def one():
+            data = dash.build(self.d, today=TODAY)[1]
+            return (next(r for r in data["binder"]["rows"] if r["item_id"] == "sv08.5-161"), data["binder"],
+                    next(r for r in data["resale"]["items"] if r["item_id"] == "sv08.5-161"))
+        row, b, sell = one()
+        path = os.path.join(self.d, "collection.csv")
+        coll = binder.read_csv(path)
+        for r in coll:
+            if r["item_id"] == "sv08.5-161":
+                r["note"] = "Condition: Heavily Played"
+        binder.write_csv(path, coll, binder.FIELDS)
+        row2, b2, sell2 = one()
+        self.assertAlmostEqual(row2["price"], row["price"] * 0.3)
+        self.assertEqual((row["condition_pct"], row2["condition_pct"]), (100, 30))
+        self.assertAlmostEqual(row2["hist"][-1][1], row["hist"][-1][1] * 0.3, places=1)
+        self.assertAlmostEqual(b["value_history"][-1][1] - b2["value_history"][-1][1], row["value"] - row2["value"], places=1)
+        self.assertAlmostEqual(sell2["last"], sell["last"] * 0.3, places=1)
+
     def test_pack_pulls_count_as_value_not_gain(self):
         with open(os.path.join(self.d, "collection.csv"), "a", encoding="utf-8", newline="") as fh:
             csv.writer(fh).writerow(["sv08.5-018", "Slowpoke", "card", "Prismatic Evolutions", "holofoil", "2", "",

@@ -145,7 +145,7 @@ def binder_section(binder, data_dir, today, pics):
             sold.append(base)
             continue
         grade, variant = r.get("grade", ""), r.get("variant", "")
-        mine, by_day = binder.printing_rows(by_item.get(iid, []), grade, variant)[0], {}
+        mine, by_day = binder.printing_rows(by_item.get(iid, []), grade, variant, r.get("note", ""))[0], {}
         for p in mine:
             by_day.setdefault(p["date"], []).append(p)
         hist, cur, same_since = [], None, ""
@@ -172,6 +172,7 @@ def binder_section(binder, data_dir, today, pics):
         base.update({"price": price, "price_date": day.isoformat(), "source": src,
                      "value": round(price * qty, 2), "gain": round((price - cost) * qty, 2),
                      "gain_pct": round((price - cost) / cost * 100, 2) if cost else None,
+                     "condition_pct": binder.condition_pct(src, grade, r.get("note")),
                      "raw_for_graded": raw, "stale_days": age if age > binder.STALE_DAYS else 0, "hist": hist,
                      "same_since": same_since})
         rows.append(base)

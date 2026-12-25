@@ -90,7 +90,7 @@ bookmark opens that tab; printing prints every tab.
   unpriced items.
 - **Collection**: 50 rows, then "Show all"; search, filters (cards, graded,
   sealed, bought, pack pulls, stale, unpriced, sold), sorting and a price
-  sparkline.
+  sparkline. A price cut for the card's condition says "30% of near mint".
 - **Stock**: one block per product with your price rule for its type, the best
   offer first. A page over the rule says by how much ("Pre-order · $2.99 over"),
   one your rules never buy says "blocked" or "not allowed" (pre-orders are off),
